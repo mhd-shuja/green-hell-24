@@ -1,5 +1,5 @@
-// All tunable game numbers live here so you can tweak how the car
-// and camera feel without editing physics or rendering logic.
+// All tunable game numbers live here so you can tweak how the car,
+// track, and camera feel without editing physics or rendering logic.
 
 export const CONFIG = {
   simulation: {
@@ -12,12 +12,73 @@ export const CONFIG = {
   world: {
     skyColor: 0x87ceeb,
     fogColor: 0x9fd6ef,
-    fogNear: 120,
-    fogFar: 650,
-    groundSize: 2000,
-    groundBaseColor: '#2e7d32',
-    groundTileColor: '#358a39',
-    groundTextureRepeat: 120,
+    fogNear: 180,
+    fogFar: 950,
+    groundSize: 3200,
+    grassBaseColor: '#2d6a32',
+    grassAccentColor: '#34763a',
+    grassTextureRepeat: 240,
+  },
+
+  track: {
+    roadWidth: 14,
+    samples: 1200, // evenly spaced arc-length samples around the lap
+    roadColor: 0x2b2d33,
+    roadElevation: 0.02, // keeps asphalt slightly above grass to prevent z-fighting
+    lineWidth: 0.24,
+    lineElevation: 0.035,
+    edgeLineInset: 0.45,
+    centerDashLength: 6,
+    centerDashGap: 6,
+    curbWidth: 1.1,
+    curbElevation: 0.04,
+    curbSegmentLength: 3.0,
+    curbCurvatureThreshold: 0.0085, // rad/m (~118m radius or tighter gets inside curbs)
+    barrierOffset: 2.6, // meters outside road edges
+    barrierWidth: 0.55,
+    barrierHeight: 1.05,
+    barrierColor: 0xd1d5db,
+    startLineDepth: 2.6,
+    gantryPillarWidth: 0.65,
+    gantryPillarHeight: 6.2,
+    gantryCrossbarHeight: 1.1,
+    gantrySideMargin: 1.4,
+
+    // Closed-loop [x, z] control points inspired by the Nürburgring Nordschleife:
+    // start/finish straight -> Turn 1 & chicane -> fast sweepers -> tight hairpin
+    // -> long back straight -> final kink back onto the start/finish straight.
+    controlPoints: [
+      [0, 60],
+      [0, -60],
+      [0, -185],
+      [30, -255],
+      [95, -275],
+      [150, -230],
+      [195, -270],
+      [260, -240],
+      [330, -190],
+      [395, -115],
+      [415, -20],
+      [370, 65],
+      [340, 145],
+      [385, 225],
+      [425, 295],
+      [390, 340],
+      [330, 315],
+      [295, 250],
+      [230, 215],
+      [155, 250],
+      [75, 285],
+      [-30, 295],
+      [-150, 295],
+      [-270, 290],
+      [-355, 245],
+      [-365, 170],
+      [-300, 125],
+      [-190, 160],
+      [-75, 180],
+      [0, 145],
+    ],
   },
 
   car: {
@@ -65,6 +126,12 @@ export const CONFIG = {
     lookSmoothness: 12.0, // higher = faster rotation tracking
     fovDegrees: 62,
     nearClip: 0.2,
-    farClip: 900,
+    farClip: 1200,
+  },
+
+  minimap: {
+    size: 210,
+    padding: 16,
+    visibleByDefault: true,
   },
 };

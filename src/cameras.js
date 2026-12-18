@@ -5,7 +5,7 @@ import { getCarForward } from './car.js';
 /**
  * Creates a chase camera controller that smoothly follows behind and above the car.
  */
-export function createChaseCamera(aspectRatio) {
+export function createChaseCamera(aspectRatio, car = null) {
   const camCfg = CONFIG.camera;
   const camera = new THREE.PerspectiveCamera(
     camCfg.fovDegrees,
@@ -14,18 +14,34 @@ export function createChaseCamera(aspectRatio) {
     camCfg.farClip
   );
 
-  // Start behind the origin facing -Z
-  camera.position.set(0, camCfg.chaseHeight, camCfg.chaseDistance);
-  const lookTarget = new THREE.Vector3(0, camCfg.lookHeight, -camCfg.lookAheadDistance);
-  camera.lookAt(lookTarget);
-
-  return {
+  const chase = {
     camera,
-    lookTarget,
+    lookTarget: new THREE.Vector3(0, camCfg.lookHeight, -camCfg.lookAheadDistance),
     desiredPosition: new THREE.Vector3(),
     desiredLookTarget: new THREE.Vector3(),
     forward: new THREE.Vector3(),
   };
+
+  if (car) {
+    snapChaseCamera(chase, car);
+  } else {
+    camera.position.set(0, camCfg.chaseHeight, camCfg.chaseDistance);
+    camera.lookAt(chase.lookTarget);
+  }
+
+  return chase;
+}
+
+/**
+ * Snaps the chase camera directly behind the car without smoothing
+ * (useful on spawn or reset so the camera doesn't swing across the map).
+ */
+export function snapChaseCamera(chase, car) {
+  const camCfg = CONFIG.camera;
+  computeChaseTargets(chase, car, camCfg);
+  chase.camera.position.copy(chase.desiredPosition);
+  chase.lookTarget.copy(chase.desiredLookTarget);
+  chase.camera.lookAt(chase.lookTarget);
 }
 
 /**
@@ -34,6 +50,17 @@ export function createChaseCamera(aspectRatio) {
  */
 export function updateChaseCamera(chase, car, dt) {
   const camCfg = CONFIG.camera;
+  computeChaseTargets(chase, car, camCfg);
+
+  const posBlend = 1 - Math.exp(-camCfg.positionSmoothness * dt);
+  const lookBlend = 1 - Math.exp(-camCfg.lookSmoothness * dt);
+
+  chase.camera.position.lerp(chase.desiredPosition, posBlend);
+  chase.lookTarget.lerp(chase.desiredLookTarget, lookBlend);
+  chase.camera.lookAt(chase.lookTarget);
+}
+
+function computeChaseTargets(chase, car, camCfg) {
   const carPos = car.mesh.position;
   const heading = car.mesh.rotation.y;
 
@@ -50,11 +77,4 @@ export function updateChaseCamera(chase, car, dt) {
     .copy(carPos)
     .addScaledVector(chase.forward, camCfg.lookAheadDistance);
   chase.desiredLookTarget.y += camCfg.lookHeight;
-
-  const posBlend = 1 - Math.exp(-camCfg.positionSmoothness * dt);
-  const lookBlend = 1 - Math.exp(-camCfg.lookSmoothness * dt);
-
-  chase.camera.position.lerp(chase.desiredPosition, posBlend);
-  chase.lookTarget.lerp(chase.desiredLookTarget, lookBlend);
-  chase.camera.lookAt(chase.lookTarget);
 }

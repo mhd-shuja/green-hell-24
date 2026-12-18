@@ -4,6 +4,7 @@ import { CONFIG } from './config.js';
 import { createCar, syncCarMesh, updateCar } from './car.js';
 import { createChaseCamera, updateChaseCamera } from './cameras.js';
 import { createHud } from './hud.js';
+import { createTrack } from './track.js';
 
 function createRenderer() {
   const renderer = new THREE.WebGLRenderer({ antialias: true });
@@ -26,7 +27,7 @@ function createScene() {
 }
 
 function createLighting(scene) {
-  const hemiLight = new THREE.HemisphereLight(0xdbeafe, 0x2e7d32, 0.85);
+  const hemiLight = new THREE.HemisphereLight(0xdbeafe, 0x2d6a32, 0.9);
   scene.add(hemiLight);
 
   const sunLight = new THREE.DirectionalLight(0xfffbeb, 1.5);
@@ -46,28 +47,32 @@ function createLighting(scene) {
 }
 
 /**
- * Generates a subtle two-tone green checkerboard in code so the player can
- * easily judge speed and movement across the flat ground without image assets.
+ * Generates a subtle procedural grass grain texture in code so the ground
+ * looks like grass around the circuit without external art files.
  */
-function createGroundTexture() {
+function createGrassTexture() {
   const canvas = document.createElement('canvas');
   canvas.width = 128;
   canvas.height = 128;
   const ctx = canvas.getContext('2d');
 
-  ctx.fillStyle = CONFIG.world.groundBaseColor;
+  ctx.fillStyle = CONFIG.world.grassBaseColor;
   ctx.fillRect(0, 0, 128, 128);
 
-  ctx.fillStyle = CONFIG.world.groundTileColor;
-  ctx.fillRect(0, 0, 64, 64);
-  ctx.fillRect(64, 64, 64, 64);
+  // Deterministic grass flecks so movement across grass is still readable
+  ctx.fillStyle = CONFIG.world.grassAccentColor;
+  for (let i = 0; i < 240; i++) {
+    const x = (i * 53) % 128;
+    const y = (i * 97) % 128;
+    ctx.fillRect(x, y, 2, 4);
+  }
 
   const texture = new THREE.CanvasTexture(canvas);
   texture.wrapS = THREE.RepeatWrapping;
   texture.wrapT = THREE.RepeatWrapping;
   texture.repeat.set(
-    CONFIG.world.groundTextureRepeat,
-    CONFIG.world.groundTextureRepeat
+    CONFIG.world.grassTextureRepeat,
+    CONFIG.world.grassTextureRepeat
   );
   texture.colorSpace = THREE.SRGBColorSpace;
   return texture;
@@ -77,7 +82,7 @@ function createGround(scene) {
   const size = CONFIG.world.groundSize;
   const geometry = new THREE.PlaneGeometry(size, size);
   const material = new THREE.MeshStandardMaterial({
-    map: createGroundTexture(),
+    map: createGrassTexture(),
     roughness: 0.95,
   });
 
@@ -88,7 +93,20 @@ function createGround(scene) {
   return ground;
 }
 
-function createInputController() {
+function placeCarAtStart(car, track) {
+  const startPoint = track.getPointAt(0);
+  const startTangent = track.getTangentAt(0);
+  const startHeading = Math.atan2(-startTangent.x, -startTangent.z);
+
+  car.position.copy(startPoint);
+  car.prevPosition.copy(startPoint);
+  car.heading = startHeading;
+  car.prevHeading = startHeading;
+  car.speed = 0;
+  syncCarMesh(car, 1);
+}
+
+function createInputController(onToggleMinimap) {
   const pressed = new Set();
 
   function handleKeyChange(event, isDown) {
@@ -100,6 +118,10 @@ function createInputController() {
       event.code === 'Space'
     ) {
       event.preventDefault();
+    }
+
+    if (isDown && !event.repeat && event.code === 'KeyM') {
+      onToggleMinimap();
     }
 
     if (isDown) {
@@ -133,12 +155,16 @@ function startGame() {
   const sunLight = createLighting(scene);
   createGround(scene);
 
+  const track = createTrack();
+  scene.add(track.mesh);
+
   const car = createCar();
+  placeCarAtStart(car, track);
   scene.add(car.mesh);
 
-  const chase = createChaseCamera(window.innerWidth / window.innerHeight);
-  const hud = createHud();
-  const input = createInputController();
+  const chase = createChaseCamera(window.innerWidth / window.innerHeight, car);
+  const hud = createHud(track);
+  const input = createInputController(() => hud.toggleMinimap());
 
   window.addEventListener('resize', () => {
     chase.camera.aspect = window.innerWidth / window.innerHeight;
@@ -168,7 +194,7 @@ function startGame() {
     const alpha = accumulator / fixedStep;
     syncCarMesh(car, alpha);
     updateChaseCamera(chase, car, frameDelta);
-    hud.update(car.speed);
+    hud.update(car.speed, car);
 
     // Keep the sun shadow box centered on the car as it drives across the world
     sunLight.position.set(
