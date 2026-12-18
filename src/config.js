@@ -118,15 +118,43 @@ export const CONFIG = {
   },
 
   camera: {
+    defaultMode: 'chase', // 'chase' or 'cockpit'
+    storageKey: 'greenHell24.cameraMode',
     chaseDistance: 7.5, // meters behind the car
+    chaseSpeedPullback: 2.2, // extra pullback at max forward speed
     chaseHeight: 3.2, // meters above the ground
     lookAheadDistance: 6.0, // meters ahead of the car to aim the camera
     lookHeight: 1.1, // meters above ground at the look target
     positionSmoothness: 8.5, // higher = tighter follow
     lookSmoothness: 12.0, // higher = faster rotation tracking
     fovDegrees: 62,
-    nearClip: 0.2,
+    fovSmoothness: 8.0,
+    nearClip: 0.1,
     farClip: 1200,
+
+    // Cockpit camera & interior rig
+    cockpitSeatOffset: [0, 1.12, 0.08], // local driver eye offset
+    cockpitLookAheadDistance: 30,
+    cockpitLookHeightOffset: -0.08, // slight downward tilt to frame road + dash
+    cockpitFovDegrees: 68,
+    cockpitSpeedFovBoost: 8.0, // FOV widens at high speed for speed sensation
+    cockpitShakeMaxOffset: 0.022, // meters of high-speed vibration
+    cockpitShakeFreqX: 23,
+    cockpitShakeFreqY: 31,
+
+    dashboardWidth: 1.38,
+    dashboardHeight: 0.24,
+    dashboardDepth: 0.36,
+    dashboardColor: 0x0f172a,
+    dashboardPosition: [0, 0.84, -0.58],
+
+    steeringWheelRadius: 0.16,
+    steeringWheelTube: 0.024,
+    steeringWheelColor: 0x1f2937,
+    steeringWheelMarkerColor: 0xef4444,
+    steeringWheelPosition: [0, 0.96, -0.36],
+    steeringWheelTiltRad: 0.32,
+    steeringWheelMaxTurnRad: 1.85,
   },
 
   minimap: {

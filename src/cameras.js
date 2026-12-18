@@ -2,79 +2,207 @@ import * as THREE from 'three';
 import { CONFIG } from './config.js';
 import { getCarForward } from './car.js';
 
+const KMH_TO_MS = 1 / 3.6;
+const VALID_MODES = new Set(['chase', 'cockpit']);
+
 /**
- * Creates a chase camera controller that smoothly follows behind and above the car.
+ * Creates the camera controller managing both 3rd-person chase view
+ * and 1st-person cockpit view, remembering the player's last choice.
  */
-export function createChaseCamera(aspectRatio, car = null) {
+export function createCameraSystem(aspectRatio, car = null) {
   const camCfg = CONFIG.camera;
+  const mode = loadSavedMode(camCfg);
+  const initialFov =
+    mode === 'cockpit' ? camCfg.cockpitFovDegrees : camCfg.fovDegrees;
+
   const camera = new THREE.PerspectiveCamera(
-    camCfg.fovDegrees,
+    initialFov,
     aspectRatio,
     camCfg.nearClip,
     camCfg.farClip
   );
 
-  const chase = {
+  const system = {
     camera,
-    lookTarget: new THREE.Vector3(0, camCfg.lookHeight, -camCfg.lookAheadDistance),
+    mode,
+    shakeTime: 0,
+    lookTarget: new THREE.Vector3(),
     desiredPosition: new THREE.Vector3(),
     desiredLookTarget: new THREE.Vector3(),
     forward: new THREE.Vector3(),
+    right: new THREE.Vector3(),
+    seatWorldOffset: new THREE.Vector3(),
   };
 
   if (car) {
-    snapChaseCamera(chase, car);
-  } else {
-    camera.position.set(0, camCfg.chaseHeight, camCfg.chaseDistance);
-    camera.lookAt(chase.lookTarget);
+    applyCarVisibilityForMode(car, mode);
+    snapCamera(system, car);
   }
 
-  return chase;
+  return system;
 }
 
 /**
- * Snaps the chase camera directly behind the car without smoothing
- * (useful on spawn or reset so the camera doesn't swing across the map).
+ * Switches between 'chase' and 'cockpit', updates car geometry visibility,
+ * snaps the camera to the new viewpoint, and persists the choice.
  */
-export function snapChaseCamera(chase, car) {
-  const camCfg = CONFIG.camera;
-  computeChaseTargets(chase, car, camCfg);
-  chase.camera.position.copy(chase.desiredPosition);
-  chase.lookTarget.copy(chase.desiredLookTarget);
-  chase.camera.lookAt(chase.lookTarget);
+export function toggleCameraMode(system, car) {
+  const nextMode = system.mode === 'chase' ? 'cockpit' : 'chase';
+  system.mode = nextMode;
+  saveMode(CONFIG.camera, nextMode);
+
+  if (car) {
+    applyCarVisibilityForMode(car, nextMode);
+    snapCamera(system, car);
+  }
+
+  return nextMode;
 }
 
 /**
- * Smoothly moves the chase camera toward its target spot behind the car.
- * Uses exponential smoothing so camera feel doesn't depend on frame rate.
+ * Immediately aligns the active camera to the car without smoothing
+ * (used on spawn, R-key reset, and camera mode changes).
  */
-export function updateChaseCamera(chase, car, dt) {
+export function snapCamera(system, car) {
   const camCfg = CONFIG.camera;
-  computeChaseTargets(chase, car, camCfg);
+  const speedRatio = getSpeedRatio(car);
 
+  if (system.mode === 'cockpit') {
+    updateCockpitPose(system, car, camCfg, 0);
+    setCameraFov(system.camera, camCfg.cockpitFovDegrees);
+    return;
+  }
+
+  computeChaseTargets(system, car, camCfg, speedRatio);
+  system.camera.position.copy(system.desiredPosition);
+  system.lookTarget.copy(system.desiredLookTarget);
+  system.camera.lookAt(system.lookTarget);
+  setCameraFov(system.camera, camCfg.fovDegrees);
+}
+
+/**
+ * Updates the active camera each frame.
+ */
+export function updateCamera(system, car, dt) {
+  const camCfg = CONFIG.camera;
+  const speedRatio = getSpeedRatio(car);
+
+  if (system.mode === 'cockpit') {
+    system.shakeTime += dt;
+    updateCockpitPose(system, car, camCfg, speedRatio);
+    const targetFov =
+      camCfg.cockpitFovDegrees + speedRatio * camCfg.cockpitSpeedFovBoost;
+    smoothCameraFov(system.camera, targetFov, camCfg.fovSmoothness, dt);
+    return;
+  }
+
+  computeChaseTargets(system, car, camCfg, speedRatio);
   const posBlend = 1 - Math.exp(-camCfg.positionSmoothness * dt);
   const lookBlend = 1 - Math.exp(-camCfg.lookSmoothness * dt);
 
-  chase.camera.position.lerp(chase.desiredPosition, posBlend);
-  chase.lookTarget.lerp(chase.desiredLookTarget, lookBlend);
-  chase.camera.lookAt(chase.lookTarget);
+  system.camera.position.lerp(system.desiredPosition, posBlend);
+  system.lookTarget.lerp(system.desiredLookTarget, lookBlend);
+  system.camera.lookAt(system.lookTarget);
+  smoothCameraFov(system.camera, camCfg.fovDegrees, camCfg.fovSmoothness, dt);
 }
 
-function computeChaseTargets(chase, car, camCfg) {
+function applyCarVisibilityForMode(car, mode) {
+  const isCockpit = mode === 'cockpit';
+  // Hide cabin/roof in cockpit view so it never blocks the windshield
+  if (car.cabinMesh) {
+    car.cabinMesh.visible = !isCockpit;
+  }
+  if (car.cockpitMesh) {
+    car.cockpitMesh.visible = isCockpit;
+  }
+}
+
+function computeChaseTargets(system, car, camCfg, speedRatio) {
+  const carPos = car.mesh.position;
+  const heading = car.mesh.rotation.y;
+  getCarForward(heading, system.forward);
+
+  // Pull camera slightly back at high speed to widen peripheral road view
+  const dynamicDistance =
+    camCfg.chaseDistance + speedRatio * camCfg.chaseSpeedPullback;
+
+  system.desiredPosition
+    .copy(carPos)
+    .addScaledVector(system.forward, -dynamicDistance);
+  system.desiredPosition.y += camCfg.chaseHeight;
+
+  system.desiredLookTarget
+    .copy(carPos)
+    .addScaledVector(system.forward, camCfg.lookAheadDistance);
+  system.desiredLookTarget.y += camCfg.lookHeight;
+}
+
+function updateCockpitPose(system, car, camCfg, speedRatio) {
   const carPos = car.mesh.position;
   const heading = car.mesh.rotation.y;
 
-  getCarForward(heading, chase.forward);
+  getCarForward(heading, system.forward);
+  system.right.set(-system.forward.z, 0, system.forward.x);
 
-  // Desired camera position sits behind (-forward) and above (+Y) the car
-  chase.desiredPosition
-    .copy(carPos)
-    .addScaledVector(chase.forward, -camCfg.chaseDistance);
-  chase.desiredPosition.y += camCfg.chaseHeight;
+  const [seatX, seatY, seatZ] = camCfg.cockpitSeatOffset;
+  system.seatWorldOffset
+    .set(0, seatY, 0)
+    .addScaledVector(system.right, seatX)
+    .addScaledVector(system.forward, -seatZ);
 
-  // Look slightly ahead of the car so the player can see where they are going
-  chase.desiredLookTarget
+  // Subtle high-speed vibration in cockpit view
+  const shakeStrength = Math.pow(speedRatio, 1.5) * camCfg.cockpitShakeMaxOffset;
+  const shakeX = Math.sin(system.shakeTime * camCfg.cockpitShakeFreqX) * shakeStrength;
+  const shakeY = Math.cos(system.shakeTime * camCfg.cockpitShakeFreqY) * shakeStrength;
+
+  system.camera.position
     .copy(carPos)
-    .addScaledVector(chase.forward, camCfg.lookAheadDistance);
-  chase.desiredLookTarget.y += camCfg.lookHeight;
+    .add(system.seatWorldOffset)
+    .addScaledVector(system.right, shakeX);
+  system.camera.position.y += shakeY;
+
+  system.lookTarget
+    .copy(system.camera.position)
+    .addScaledVector(system.forward, camCfg.cockpitLookAheadDistance);
+  system.lookTarget.y += camCfg.cockpitLookHeightOffset;
+
+  system.camera.lookAt(system.lookTarget);
+}
+
+function getSpeedRatio(car) {
+  const maxMs = CONFIG.car.maxForwardSpeedKmh * KMH_TO_MS;
+  return Math.min(Math.abs(car.speed) / maxMs, 1);
+}
+
+function smoothCameraFov(camera, targetFov, smoothness, dt) {
+  const blend = 1 - Math.exp(-smoothness * dt);
+  const nextFov = camera.fov + (targetFov - camera.fov) * blend;
+  setCameraFov(camera, nextFov);
+}
+
+function setCameraFov(camera, fov) {
+  if (Math.abs(camera.fov - fov) > 0.01) {
+    camera.fov = fov;
+    camera.updateProjectionMatrix();
+  }
+}
+
+function loadSavedMode(camCfg) {
+  try {
+    const saved = window.localStorage.getItem(camCfg.storageKey);
+    if (saved && VALID_MODES.has(saved)) {
+      return saved;
+    }
+  } catch {
+    // Ignore storage errors in restricted environments
+  }
+  return camCfg.defaultMode;
+}
+
+function saveMode(camCfg, mode) {
+  try {
+    window.localStorage.setItem(camCfg.storageKey, mode);
+  } catch {
+    // Ignore storage errors in restricted environments
+  }
 }

@@ -51,8 +51,14 @@ export function createCar() {
     group.add(wheel.pivot);
   }
 
+  const { cockpitGroup, steeringWheel } = createCockpitInterior();
+  group.add(cockpitGroup);
+
   return {
     mesh: group,
+    cabinMesh,
+    cockpitMesh: cockpitGroup,
+    steeringWheel,
     wheels,
     position: new THREE.Vector3(0, 0, 0),
     prevPosition: new THREE.Vector3(0, 0, 0),
@@ -62,6 +68,67 @@ export function createCar() {
     steerInput: 0, // smoothed steering in [-1, 1]
     wheelSpinAngle: 0,
   };
+}
+
+function createCockpitInterior() {
+  const camCfg = CONFIG.camera;
+  const cockpitGroup = new THREE.Group();
+  cockpitGroup.visible = false;
+
+  const dashGeo = new THREE.BoxGeometry(
+    camCfg.dashboardWidth,
+    camCfg.dashboardHeight,
+    camCfg.dashboardDepth
+  );
+  const dashMat = new THREE.MeshStandardMaterial({
+    color: camCfg.dashboardColor,
+    roughness: 0.85,
+  });
+  const dashMesh = new THREE.Mesh(dashGeo, dashMat);
+  dashMesh.position.set(...camCfg.dashboardPosition);
+  cockpitGroup.add(dashMesh);
+
+  // Tilt steering column slightly toward the driver
+  const wheelColumn = new THREE.Group();
+  wheelColumn.position.set(...camCfg.steeringWheelPosition);
+  wheelColumn.rotation.x = camCfg.steeringWheelTiltRad;
+  cockpitGroup.add(wheelColumn);
+
+  const steeringWheel = new THREE.Group();
+  wheelColumn.add(steeringWheel);
+
+  const wheelMat = new THREE.MeshStandardMaterial({
+    color: camCfg.steeringWheelColor,
+    roughness: 0.6,
+  });
+  const rimGeo = new THREE.TorusGeometry(
+    camCfg.steeringWheelRadius,
+    camCfg.steeringWheelTube,
+    12,
+    28
+  );
+  steeringWheel.add(new THREE.Mesh(rimGeo, wheelMat));
+
+  // Crossbar + bottom spoke + top stripe make wheel rotation immediately readable
+  const horizSpoke = new THREE.Mesh(
+    new THREE.BoxGeometry(camCfg.steeringWheelRadius * 1.9, 0.032, 0.025),
+    wheelMat
+  );
+  const vertSpoke = new THREE.Mesh(
+    new THREE.BoxGeometry(0.032, camCfg.steeringWheelRadius * 0.9, 0.025),
+    wheelMat
+  );
+  vertSpoke.position.y = -camCfg.steeringWheelRadius * 0.45;
+
+  const topMarker = new THREE.Mesh(
+    new THREE.BoxGeometry(0.03, 0.055, 0.055),
+    new THREE.MeshStandardMaterial({ color: camCfg.steeringWheelMarkerColor, roughness: 0.5 })
+  );
+  topMarker.position.y = camCfg.steeringWheelRadius;
+
+  steeringWheel.add(horizSpoke, vertSpoke, topMarker);
+
+  return { cockpitGroup, steeringWheel };
 }
 
 function createWheelMeshes(geometry, material, c, wheelRadius) {
@@ -208,6 +275,11 @@ function animateWheels(car, dt) {
       wheel.pivot.rotation.y = visualSteer;
     }
     wheel.mesh.rotation.x = car.wheelSpinAngle;
+  }
+
+  if (car.steeringWheel) {
+    car.steeringWheel.rotation.z =
+      car.steerInput * CONFIG.camera.steeringWheelMaxTurnRad;
   }
 }
 

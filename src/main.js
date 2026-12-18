@@ -2,7 +2,7 @@ import './style.css';
 import * as THREE from 'three';
 import { CONFIG } from './config.js';
 import { createCar, syncCarMesh, updateCar } from './car.js';
-import { createChaseCamera, snapChaseCamera, updateChaseCamera } from './cameras.js';
+import { createCameraSystem, snapCamera, toggleCameraMode, updateCamera } from './cameras.js';
 import { createHud } from './hud.js';
 import { createTrack } from './track.js';
 import { createLapTimer } from './lapTimer.js';
@@ -108,7 +108,7 @@ function placeCarAtDistance(car, track, distance) {
   syncCarMesh(car, 1);
 }
 
-function createInputController({ onToggleMinimap, onResetCar }) {
+function createInputController({ onToggleCamera, onToggleMinimap, onResetCar }) {
   const pressed = new Set();
 
   function handleKeyChange(event, isDown) {
@@ -123,7 +123,9 @@ function createInputController({ onToggleMinimap, onResetCar }) {
     }
 
     if (isDown && !event.repeat) {
-      if (event.code === 'KeyM') {
+      if (event.code === 'KeyC') {
+        onToggleCamera();
+      } else if (event.code === 'KeyM') {
         onToggleMinimap();
       } else if (event.code === 'KeyR') {
         onResetCar();
@@ -168,7 +170,7 @@ function startGame() {
   placeCarAtDistance(car, track, 0);
   scene.add(car.mesh);
 
-  const chase = createChaseCamera(window.innerWidth / window.innerHeight, car);
+  const cameras = createCameraSystem(window.innerWidth / window.innerHeight, car);
   const lapTimer = createLapTimer(track, car.position);
   const hud = createHud(track);
 
@@ -177,18 +179,19 @@ function startGame() {
   function resetCarToRoad() {
     const nearestDist = track.getNearestDistance(car.position);
     placeCarAtDistance(car, track, nearestDist);
-    snapChaseCamera(chase, car);
+    snapCamera(cameras, car);
     lapTimer.syncPosition(car.position);
   }
 
   const input = createInputController({
+    onToggleCamera: () => toggleCameraMode(cameras, car),
     onToggleMinimap: () => hud.toggleMinimap(),
     onResetCar: resetCarToRoad,
   });
 
   window.addEventListener('resize', () => {
-    chase.camera.aspect = window.innerWidth / window.innerHeight;
-    chase.camera.updateProjectionMatrix();
+    cameras.camera.aspect = window.innerWidth / window.innerHeight;
+    cameras.camera.updateProjectionMatrix();
     renderer.setSize(window.innerWidth, window.innerHeight);
   });
 
@@ -214,7 +217,7 @@ function startGame() {
 
     const alpha = accumulator / fixedStep;
     syncCarMesh(car, alpha);
-    updateChaseCamera(chase, car, frameDelta);
+    updateCamera(cameras, car, frameDelta);
     hud.update(car.speed, car, latestLapState);
 
     // Keep the sun shadow box centered on the car as it drives across the world
@@ -225,7 +228,7 @@ function startGame() {
     );
     sunLight.target.position.copy(car.mesh.position);
 
-    renderer.render(scene, chase.camera);
+    renderer.render(scene, cameras.camera);
     requestAnimationFrame(frame);
   }
 
