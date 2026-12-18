@@ -1,0 +1,70 @@
+// All tunable game numbers live here so you can tweak how the car
+// and camera feel without editing physics or rendering logic.
+
+export const CONFIG = {
+  simulation: {
+    // Run physics at a fixed 60 steps per second on every computer
+    fixedStepSeconds: 1 / 60,
+    // Cap elapsed frame time so switching browser tabs won't cause huge jumps
+    maxFrameDeltaSeconds: 0.1,
+  },
+
+  world: {
+    skyColor: 0x87ceeb,
+    fogColor: 0x9fd6ef,
+    fogNear: 120,
+    fogFar: 650,
+    groundSize: 2000,
+    groundBaseColor: '#2e7d32',
+    groundTileColor: '#358a39',
+    groundTextureRepeat: 120,
+  },
+
+  car: {
+    // Dimensions in meters (1 Three.js unit = 1 meter)
+    bodyWidth: 1.9,
+    bodyHeight: 0.55,
+    bodyLength: 4.3,
+    bodyColor: 0xd62828,
+    cabinWidth: 1.55,
+    cabinHeight: 0.45,
+    cabinLength: 2.0,
+    cabinColor: 0x1e293b,
+    wheelWidth: 0.34,
+    wheelHeight: 0.62,
+    wheelLength: 0.62,
+    wheelColor: 0x111827,
+    wheelTrackHalfWidth: 0.92,
+    wheelBaseHalfLength: 1.35,
+
+    // Speed & acceleration (speeds in km/h for easy tuning)
+    maxForwardSpeedKmh: 220,
+    maxReverseSpeedKmh: 45,
+    acceleration: 20, // m/s^2 from standstill
+    topEndAccelFactor: 0.35, // keeps acceleration smooth as speed nears max
+    brakeDeceleration: 34, // m/s^2 when pressing S/Down while moving forward
+    reverseAcceleration: 12, // m/s^2 when reversing
+    handbrakeDeceleration: 44, // m/s^2 when holding Space
+    coastDeceleration: 6.5, // m/s^2 natural slowdown with no throttle
+
+    // Steering behavior
+    minSteerSpeedMs: 0.6, // car won't turn while parked
+    fullSteerSpeedMs: 6.0, // ramps steering smoothly from 0 up to this speed
+    maxTurnRateRadPerSec: 2.4, // base turn speed at low/medium speeds
+    highSpeedSteerFactor: 0.35, // steering gentleness multiplier at max speed
+    steerResponseRate: 10, // how quickly steering input reaches full lock
+    maxFrontWheelVisualAngle: 0.42, // radians (~24 degrees) for wheel mesh turn
+  },
+
+  camera: {
+    chaseDistance: 7.5, // meters behind the car
+    chaseHeight: 3.2, // meters above the ground
+    lookAheadDistance: 6.0, // meters ahead of the car to aim the camera
+    lookHeight: 1.1, // meters above ground at the look target
+    positionSmoothness: 8.5, // higher = tighter follow
+    lookSmoothness: 12.0, // higher = faster rotation tracking
+    fovDegrees: 62,
+    nearClip: 0.2,
+    farClip: 900,
+  },
+};

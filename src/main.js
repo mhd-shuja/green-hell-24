@@ -1,0 +1,188 @@
+import './style.css';
+import * as THREE from 'three';
+import { CONFIG } from './config.js';
+import { createCar, syncCarMesh, updateCar } from './car.js';
+import { createChaseCamera, updateChaseCamera } from './cameras.js';
+import { createHud } from './hud.js';
+
+function createRenderer() {
+  const renderer = new THREE.WebGLRenderer({ antialias: true });
+  renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2));
+  renderer.setSize(window.innerWidth, window.innerHeight);
+  renderer.shadowMap.enabled = true;
+  document.body.appendChild(renderer.domElement);
+  return renderer;
+}
+
+function createScene() {
+  const scene = new THREE.Scene();
+  scene.background = new THREE.Color(CONFIG.world.skyColor);
+  scene.fog = new THREE.Fog(
+    CONFIG.world.fogColor,
+    CONFIG.world.fogNear,
+    CONFIG.world.fogFar
+  );
+  return scene;
+}
+
+function createLighting(scene) {
+  const hemiLight = new THREE.HemisphereLight(0xdbeafe, 0x2e7d32, 0.85);
+  scene.add(hemiLight);
+
+  const sunLight = new THREE.DirectionalLight(0xfffbeb, 1.5);
+  sunLight.position.set(30, 50, 20);
+  sunLight.castShadow = true;
+  sunLight.shadow.mapSize.set(1024, 1024);
+  sunLight.shadow.camera.near = 5;
+  sunLight.shadow.camera.far = 140;
+  sunLight.shadow.camera.left = -25;
+  sunLight.shadow.camera.right = 25;
+  sunLight.shadow.camera.top = 25;
+  sunLight.shadow.camera.bottom = -25;
+
+  scene.add(sunLight);
+  scene.add(sunLight.target);
+  return sunLight;
+}
+
+/**
+ * Generates a subtle two-tone green checkerboard in code so the player can
+ * easily judge speed and movement across the flat ground without image assets.
+ */
+function createGroundTexture() {
+  const canvas = document.createElement('canvas');
+  canvas.width = 128;
+  canvas.height = 128;
+  const ctx = canvas.getContext('2d');
+
+  ctx.fillStyle = CONFIG.world.groundBaseColor;
+  ctx.fillRect(0, 0, 128, 128);
+
+  ctx.fillStyle = CONFIG.world.groundTileColor;
+  ctx.fillRect(0, 0, 64, 64);
+  ctx.fillRect(64, 64, 64, 64);
+
+  const texture = new THREE.CanvasTexture(canvas);
+  texture.wrapS = THREE.RepeatWrapping;
+  texture.wrapT = THREE.RepeatWrapping;
+  texture.repeat.set(
+    CONFIG.world.groundTextureRepeat,
+    CONFIG.world.groundTextureRepeat
+  );
+  texture.colorSpace = THREE.SRGBColorSpace;
+  return texture;
+}
+
+function createGround(scene) {
+  const size = CONFIG.world.groundSize;
+  const geometry = new THREE.PlaneGeometry(size, size);
+  const material = new THREE.MeshStandardMaterial({
+    map: createGroundTexture(),
+    roughness: 0.95,
+  });
+
+  const ground = new THREE.Mesh(geometry, material);
+  ground.rotation.x = -Math.PI / 2;
+  ground.receiveShadow = true;
+  scene.add(ground);
+  return ground;
+}
+
+function createInputController() {
+  const pressed = new Set();
+
+  function handleKeyChange(event, isDown) {
+    if (
+      event.code === 'ArrowUp' ||
+      event.code === 'ArrowDown' ||
+      event.code === 'ArrowLeft' ||
+      event.code === 'ArrowRight' ||
+      event.code === 'Space'
+    ) {
+      event.preventDefault();
+    }
+
+    if (isDown) {
+      pressed.add(event.code);
+    } else {
+      pressed.delete(event.code);
+    }
+  }
+
+  window.addEventListener('keydown', (event) => handleKeyChange(event, true));
+  window.addEventListener('keyup', (event) => handleKeyChange(event, false));
+  // Release keys if the tab loses focus so inputs never get stuck
+  window.addEventListener('blur', () => pressed.clear());
+
+  return {
+    get state() {
+      return {
+        throttle: pressed.has('KeyW') || pressed.has('ArrowUp'),
+        brake: pressed.has('KeyS') || pressed.has('ArrowDown'),
+        left: pressed.has('KeyA') || pressed.has('ArrowLeft'),
+        right: pressed.has('KeyD') || pressed.has('ArrowRight'),
+        handbrake: pressed.has('Space'),
+      };
+    },
+  };
+}
+
+function startGame() {
+  const renderer = createRenderer();
+  const scene = createScene();
+  const sunLight = createLighting(scene);
+  createGround(scene);
+
+  const car = createCar();
+  scene.add(car.mesh);
+
+  const chase = createChaseCamera(window.innerWidth / window.innerHeight);
+  const hud = createHud();
+  const input = createInputController();
+
+  window.addEventListener('resize', () => {
+    chase.camera.aspect = window.innerWidth / window.innerHeight;
+    chase.camera.updateProjectionMatrix();
+    renderer.setSize(window.innerWidth, window.innerHeight);
+  });
+
+  const fixedStep = CONFIG.simulation.fixedStepSeconds;
+  let accumulator = 0;
+  let lastTime = performance.now();
+
+  function frame(now) {
+    const frameDelta = Math.min(
+      (now - lastTime) / 1000,
+      CONFIG.simulation.maxFrameDeltaSeconds
+    );
+    lastTime = now;
+    accumulator += frameDelta;
+
+    const inputState = input.state;
+    // Step physics in fixed chunks so driving behaves identically at any FPS
+    while (accumulator >= fixedStep) {
+      updateCar(car, inputState, fixedStep);
+      accumulator -= fixedStep;
+    }
+
+    const alpha = accumulator / fixedStep;
+    syncCarMesh(car, alpha);
+    updateChaseCamera(chase, car, frameDelta);
+    hud.update(car.speed);
+
+    // Keep the sun shadow box centered on the car as it drives across the world
+    sunLight.position.set(
+      car.mesh.position.x + 30,
+      50,
+      car.mesh.position.z + 20
+    );
+    sunLight.target.position.copy(car.mesh.position);
+
+    renderer.render(scene, chase.camera);
+    requestAnimationFrame(frame);
+  }
+
+  requestAnimationFrame(frame);
+}
+
+startGame();
