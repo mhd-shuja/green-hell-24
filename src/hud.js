@@ -1,14 +1,51 @@
 import { CONFIG } from './config.js';
 
 /**
- * Controls the HUD overlays: top-left speed readout (km/h) and toggleable minimap.
+ * Formats a duration in seconds as m:ss.mmm (e.g. 1:04.285).
+ */
+export function formatLapTime(seconds) {
+  if (seconds === null || seconds === undefined || !Number.isFinite(seconds)) {
+    return '--:--.---';
+  }
+  const totalMs = Math.max(0, Math.round(seconds * 1000));
+  const minutes = Math.floor(totalMs / 60000);
+  const secs = Math.floor((totalMs % 60000) / 1000);
+  const millis = totalMs % 1000;
+  return `${minutes}:${String(secs).padStart(2, '0')}.${String(millis).padStart(3, '0')}`;
+}
+
+/**
+ * Formats a signed delta in seconds as +m:ss.mmm or -m:ss.mmm.
+ */
+export function formatDeltaTime(deltaSeconds) {
+  if (
+    deltaSeconds === null ||
+    deltaSeconds === undefined ||
+    !Number.isFinite(deltaSeconds)
+  ) {
+    return '--:--.---';
+  }
+  const sign = deltaSeconds < 0 ? '-' : '+';
+  return `${sign}${formatLapTime(Math.abs(deltaSeconds))}`;
+}
+
+/**
+ * Controls the HUD overlays: speed readout, lap timing panel, and toggleable minimap.
  */
 export function createHud(track) {
   const speedElement = document.getElementById('speed-value');
+  const lapNumberElement = document.getElementById('lap-number');
+  const lapCurrentElement = document.getElementById('lap-current');
+  const lapDeltaElement = document.getElementById('lap-delta');
+  const lapLastElement = document.getElementById('lap-last');
+  const lapBestElement = document.getElementById('lap-best');
   const minimapContainer = document.getElementById('minimap-panel');
   const minimapCanvas = document.getElementById('minimap-canvas');
 
   let lastDisplayedSpeed = -1;
+  let lastLapNumber = -1;
+  let lastLapTimeValue = null;
+  let bestLapTimeValue = null;
   let minimapVisible = CONFIG.minimap.visibleByDefault;
 
   const minimapState = setupMinimap(minimapCanvas, track);
@@ -20,7 +57,7 @@ export function createHud(track) {
       minimapContainer.hidden = !minimapVisible;
     },
 
-    update(speedMs, car) {
+    update(speedMs, car, lapState) {
       const speedKmh = Math.round(Math.abs(speedMs) * 3.6);
       // Skip DOM updates when the integer readout hasn't changed
       if (speedKmh !== lastDisplayedSpeed) {
@@ -28,11 +65,48 @@ export function createHud(track) {
         lastDisplayedSpeed = speedKmh;
       }
 
+      if (lapState) {
+        updateTimingElements(lapState);
+      }
+
       if (minimapVisible && minimapState && car) {
         drawMinimap(minimapState, car);
       }
     },
   };
+
+  function updateTimingElements(lapState) {
+    if (lapState.lapNumber !== lastLapNumber) {
+      lapNumberElement.textContent = String(lapState.lapNumber);
+      lastLapNumber = lapState.lapNumber;
+    }
+
+    lapCurrentElement.textContent = formatLapTime(lapState.currentLapTime);
+
+    if (lapState.lastLapTime !== lastLapTimeValue) {
+      lapLastElement.textContent = formatLapTime(lapState.lastLapTime);
+      lastLapTimeValue = lapState.lastLapTime;
+    }
+
+    if (lapState.bestLapTime !== bestLapTimeValue) {
+      lapBestElement.textContent = formatLapTime(lapState.bestLapTime);
+      bestLapTimeValue = lapState.bestLapTime;
+    }
+
+    if (lapState.deltaSeconds === null) {
+      lapDeltaElement.textContent = '--:--.---';
+      lapDeltaElement.className = 'timing-value delta-neutral';
+    } else {
+      lapDeltaElement.textContent = formatDeltaTime(lapState.deltaSeconds);
+      if (lapState.deltaSeconds < -0.0005) {
+        lapDeltaElement.className = 'timing-value delta-ahead';
+      } else if (lapState.deltaSeconds > 0.0005) {
+        lapDeltaElement.className = 'timing-value delta-behind';
+      } else {
+        lapDeltaElement.className = 'timing-value delta-neutral';
+      }
+    }
+  }
 }
 
 function setupMinimap(canvas, track) {

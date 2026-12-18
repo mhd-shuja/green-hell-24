@@ -7,13 +7,39 @@
   </head>
   <body>
     <div id="hud">
-      <div id="speed-panel" aria-live="polite">
-        <span id="speed-value">0</span>
-        <span class="speed-unit">km/h</span>
+      <div class="hud-left">
+        <div id="speed-panel" aria-live="polite">
+          <span id="speed-value">0</span>
+          <span class="speed-unit">km/h</span>
+        </div>
+
+        <div id="timing-panel">
+          <div class="timing-row timing-header">
+            <span class="timing-label">Lap</span>
+            <span id="lap-number" class="timing-value">1</span>
+          </div>
+          <div class="timing-row">
+            <span class="timing-label">Current</span>
+            <span id="lap-current" class="timing-value">0:00.000</span>
+          </div>
+          <div class="timing-row">
+            <span class="timing-label">Delta</span>
+            <span id="lap-delta" class="timing-value delta-neutral">--:--.---</span>
+          </div>
+          <div class="timing-row">
+            <span class="timing-label">Last</span>
+            <span id="lap-last" class="timing-value">--:--.---</span>
+          </div>
+          <div class="timing-row">
+            <span class="timing-label">Best</span>
+            <span id="lap-best" class="timing-value">--:--.---</span>
+          </div>
+        </div>
       </div>
+
       <div id="minimap-panel">
         <canvas id="minimap-canvas"></canvas>
-        <div class="minimap-hint">M: Map</div>
+        <div class="minimap-hint">M: Map &middot; R: Reset</div>
       </div>
     </div>
     <script type="module" src="/src/main.js"></script>

@@ -134,4 +134,11 @@ export const CONFIG = {
     padding: 16,
     visibleByDefault: true,
   },
+
+  lapTimer: {
+    checkpointFractions: [0.25, 0.5, 0.75],
+    deltaSampleCount: 250, // buckets along the lap for live delta vs. best lap
+    maxForwardStepFraction: 0.25, // ignores impossible jumps/reverse wraps across start
+    startSpeedThresholdMs: 0.2, // begins Lap 1 clock once the car starts rolling
+  },
 };
