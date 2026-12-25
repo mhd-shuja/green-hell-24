@@ -47,4 +47,4 @@ For any task touching more than 2 files, show me a short plan first.
 
 ## Current phase
 (update this line as we progress)
-Phase 5b: complete
+Phase 5: complete

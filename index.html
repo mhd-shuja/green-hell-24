@@ -39,7 +39,7 @@
         <div id="debug-panel" hidden>
           <div class="timing-row timing-header">
             <span class="timing-label">Debug (F3)</span>
-            <span class="timing-value">Telemetry</span>
+            <span class="timing-value">Handling</span>
           </div>
           <div class="timing-row">
             <span class="timing-label">Speed</span>
@@ -48,18 +48,6 @@
           <div class="timing-row">
             <span class="timing-label">Slip Angle</span>
             <span id="debug-slip" class="timing-value">0.0&deg;</span>
-          </div>
-          <div class="timing-row">
-            <span class="timing-label">Lateral G</span>
-            <span id="debug-lat-g" class="timing-value">0.00 g</span>
-          </div>
-          <div class="timing-row">
-            <span class="timing-label">Long G</span>
-            <span id="debug-long-g" class="timing-value">0.00 g</span>
-          </div>
-          <div class="timing-row">
-            <span class="timing-label">Grip Usage</span>
-            <span id="debug-grip-use" class="timing-value">0%</span>
           </div>
           <div class="timing-row">
             <span class="timing-label">Surface</span>
@@ -72,23 +60,9 @@
         </div>
       </div>
 
-      <div class="hud-right">
-        <div id="minimap-panel">
-          <canvas id="minimap-canvas"></canvas>
-          <div class="minimap-hint">C: Cam &middot; M: Map &middot; R: Reset &middot; F3: Debug &middot; F4: Tune</div>
-        </div>
-
-        <div id="tuning-panel" hidden>
-          <div class="timing-row timing-header">
-            <span class="timing-label">Live Tuning (F4)</span>
-            <span class="timing-value">Handling</span>
-          </div>
-          <div id="tuning-list"></div>
-          <div class="tuning-actions">
-            <button id="tuning-copy" type="button">Copy values</button>
-            <button id="tuning-reset" type="button">Reset</button>
-          </div>
-        </div>
+      <div id="minimap-panel">
+        <canvas id="minimap-canvas"></canvas>
+        <div class="minimap-hint">C: Cam &middot; M: Map &middot; R: Reset &middot; F3: Debug</div>
       </div>
     </div>
     <script type="module" src="/src/main.js"></script>

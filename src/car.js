@@ -3,7 +3,6 @@ import { CONFIG } from './config.js';
 
 const KMH_TO_MS = 1 / 3.6;
 const RAD_TO_DEG = 180 / Math.PI;
-const GRAVITY = 9.81;
 
 /**
  * Builds a simple box-based car mesh and returns the car state object.
@@ -74,15 +73,9 @@ export function createCar() {
     forwardSpeed: 0,
     lateralSpeed: 0,
     slipAngleDeg: 0,
-    lateralG: 0,
-    longitudinalG: 0,
-    gripUsagePct: 0,
     surface: 'road',
     gripMultiplier: c.defaultGripMultiplier, // multiplied into ALL grip calculations
     steerInput: 0, // smoothed steering in [-1, 1]
-    effectiveSteer: 0, // speed-limited steering angle ratio
-    throttleInput: 0, // smoothed throttle in [0, 1]
-    brakeInput: 0, // smoothed brake in [0, 1]
     wheelSpinAngle: 0,
     bodyPitch: 0,
     bodyRoll: 0,
@@ -177,8 +170,7 @@ function createWheelMeshes(geometry, material, c, wheelRadius) {
 
 /**
  * Advances car physics by one fixed timestep (dt in seconds).
- * Combines smooth input ramping, speed-squared downforce, a friction circle,
- * progressive slip-angle grip, stability assist, and barrier collisions.
+ * Uses a grip-based 2D velocity model separate from heading.
  */
 export function updateCar(car, input, dt, track = null) {
   const c = CONFIG.car;
@@ -187,77 +179,24 @@ export function updateCar(car, input, dt, track = null) {
   car.vibrationTime += dt;
   car.collisionShakeTimer = Math.max(0, car.collisionShakeTimer - dt);
 
-  updateSmoothedInputs(car, input, dt, c);
-
   const lateralInfo = track ? track.getLateralInfo(car.position) : null;
   car.surface = track ? track.getSurfaceAt(car.position, lateralInfo) : 'road';
-  const offRoadFactor = track
-    ? track.getOffRoadFactor(car.position, c.bodyWidth * 0.5, lateralInfo)
-    : 0;
 
   const surfaceGrip = c.surfaceGrip[car.surface] ?? 1.0;
   // Every grip calculation in the car multiplies by car.gripMultiplier
   const totalGrip = surfaceGrip * Math.max(0, car.gripMultiplier);
-
-  const maxForwardMs = c.maxForwardSpeedKmh * KMH_TO_MS;
-  const groundSpeed = car.velocity.length();
-  const speedRatio = Math.min(groundSpeed / maxForwardMs, 1);
-  const speedRatioSq = speedRatio * speedRatio;
-
-  const maxLateralAccel =
-    (c.baseLateralG + c.downforceLateralG * speedRatioSq) * GRAVITY * totalGrip;
-  const maxBrakingAccel =
-    (c.baseBrakingG + c.downforceBrakingG * speedRatioSq) * GRAVITY * totalGrip;
 
   const forward = getCarForward(car.heading);
   const right = getCarRight(forward);
 
   let vForward = car.velocity.dot(forward);
   let vLateral = car.velocity.dot(right);
+
   const prevForward = vForward;
+  vForward = applyLongitudinalForces(vForward, input, car.surface, dt, c);
+  updateSteeringAndHeading(car, vForward, input, totalGrip, dt, c);
 
-  vForward = applyLongitudinalForces(
-    vForward,
-    input,
-    car,
-    maxBrakingAccel,
-    offRoadFactor,
-    dt,
-    c
-  );
-
-  const actualLongAccel = (vForward - prevForward) / dt;
-  // Friction circle: heavy braking/accel leaves lateral grip that shrinks via sqrt(1 - use^2)
-  const rawLongUse = Math.min(
-    Math.abs(actualLongAccel) / Math.max(maxBrakingAccel, 0.01),
-    1
-  );
-  const maxLongUse = Math.sqrt(
-    Math.max(0, 1 - c.minLongitudinalLeftoverLateral * c.minLongitudinalLeftoverLateral)
-  );
-  const effectiveLongUse = Math.min(rawLongUse, maxLongUse);
-  const frictionCircleFactor = Math.sqrt(
-    Math.max(0, 1 - effectiveLongUse * effectiveLongUse)
-  );
-
-  const prevSlipDeg =
-    groundSpeed > c.minSteerSpeedMs
-      ? Math.atan2(vLateral, Math.abs(vForward)) * RAD_TO_DEG
-      : 0;
-
-  updateHeadingAndAssist(
-    car,
-    vForward,
-    speedRatio,
-    input,
-    totalGrip,
-    frictionCircleFactor,
-    prevSlipDeg,
-    dt,
-    c
-  );
-
-  // Rotate velocity into the car's updated heading frame to create natural lateral demand
+  // Recompute car axes after turning so turning turns velocity into lateral demand
   const newForward = getCarForward(car.heading);
   const newRight = getCarRight(newForward);
   const worldVel = new THREE.Vector3()
@@ -267,37 +206,21 @@ export function updateCar(car, input, dt, track = null) {
   vForward = worldVel.dot(newForward);
   vLateral = worldVel.dot(newRight);
 
-  const slipCurveFactor = computeProgressiveSlipFactor(Math.abs(prevSlipDeg), c);
-  const availableLateralAccel =
-    maxLateralAccel * frictionCircleFactor * slipCurveFactor;
-  const rearLateralAccel = computeRearLateralGrip(
-    car,
-    input,
-    vForward,
-    availableLateralAccel,
-    maxLateralAccel,
-    c
-  );
+  const rearGrip = computeRearGrip(car, input, vForward, totalGrip, c);
+  const maxLateralChange = c.maxLateralGripAccel * rearGrip * dt;
+  const excessSlide = Math.max(0, Math.abs(vLateral) - maxLateralChange);
 
-  const maxLateralDelta = rearLateralAccel * dt;
-  const actualLateralDelta = Math.min(Math.abs(vLateral), maxLateralDelta);
-  const actualLateralAccel =
-    vLateral !== 0 ? (actualLateralDelta / dt) * -Math.sign(vLateral) : 0;
+  // Lateral grip pulls velocity toward the direction the car is facing
+  vLateral = moveTowardZero(vLateral, maxLateralChange);
 
-  vLateral = moveTowardZero(vLateral, maxLateralDelta);
-
-  // Bleed forward speed gently only when sliding past the peak slip angle
-  if (Math.abs(prevSlipDeg) > c.peakSlipAngleDeg) {
+  // Sliding beyond tire grip scrubs forward speed
+  if (excessSlide > 0) {
     vForward = moveTowardZero(vForward, Math.abs(vLateral) * c.slideSpeedBleed * dt);
   }
 
+  // Extra grass drag slows lateral sliding too
   if (car.surface === 'grass') {
-    const dragScale =
-      c.grassPartialDragFloor + (1 - c.grassPartialDragFloor) * offRoadFactor;
-    vLateral = moveTowardZero(
-      vLateral,
-      c.grassDragDeceleration * 0.45 * dragScale * dt
-    );
+    vLateral = moveTowardZero(vLateral, c.grassDragDeceleration * 0.5 * dt);
   }
 
   car.velocity
@@ -311,23 +234,12 @@ export function updateCar(car, input, dt, track = null) {
     resolveBarrierCollisions(car, track, c);
   }
 
-  updateTelemetryAndVisualTilt(
-    car,
-    newForward,
-    newRight,
-    actualLongAccel,
-    actualLateralAccel,
-    actualLateralDelta,
-    maxBrakingAccel,
-    maxLateralAccel,
-    dt,
-    c
-  );
+  updateTelemetryAndVisualTilt(car, newForward, newRight, prevForward, dt, c);
   animateWheelsAndSteering(car, dt, c);
 }
 
 /**
- * Resets velocity, smoothed inputs, and tilt state cleanly on spawn or R-key reset.
+ * Resets velocity and tilt state cleanly (e.g. on spawn or R-key reset).
  */
 export function resetCarDynamics(car) {
   car.velocity.set(0, 0, 0);
@@ -335,13 +247,7 @@ export function resetCarDynamics(car) {
   car.forwardSpeed = 0;
   car.lateralSpeed = 0;
   car.slipAngleDeg = 0;
-  car.lateralG = 0;
-  car.longitudinalG = 0;
-  car.gripUsagePct = 0;
   car.steerInput = 0;
-  car.effectiveSteer = 0;
-  car.throttleInput = 0;
-  car.brakeInput = 0;
   car.bodyPitch = 0;
   car.bodyRoll = 0;
   car.targetPitch = 0;
@@ -375,94 +281,42 @@ function getCarRight(forward, target = new THREE.Vector3()) {
   return target.set(-forward.z, 0, forward.x);
 }
 
-function updateSmoothedInputs(car, input, dt, c) {
-  const targetSteer = (input.left ? 1 : 0) - (input.right ? 1 : 0);
-  const isReturning =
-    targetSteer === 0 ||
-    (car.steerInput !== 0 && Math.sign(targetSteer) !== Math.sign(car.steerInput));
-  const steerRate = isReturning ? c.steerReturnRate : c.steerRampUpRate;
-  car.steerInput = moveToward(car.steerInput, targetSteer, steerRate * dt);
-
-  const targetThrottle = input.throttle && !input.handbrake ? 1 : 0;
-  const throttleRate =
-    targetThrottle > car.throttleInput
-      ? 1 / Math.max(c.throttleRampSeconds, 0.01)
-      : c.inputReleaseRate;
-  car.throttleInput = moveToward(car.throttleInput, targetThrottle, throttleRate * dt);
-
-  const targetBrake = input.brake && !input.handbrake ? 1 : 0;
-  const brakeRate =
-    targetBrake > car.brakeInput
-      ? 1 / Math.max(c.brakeRampSeconds, 0.01)
-      : c.inputReleaseRate;
-  car.brakeInput = moveToward(car.brakeInput, targetBrake, brakeRate * dt);
-}
-
-function applyLongitudinalForces(
-  vForward,
-  input,
-  car,
-  maxBrakingAccel,
-  offRoadFactor,
-  dt,
-  c
-) {
+function applyLongitudinalForces(vForward, input, surface, dt, c) {
   const maxForward = c.maxForwardSpeedKmh * KMH_TO_MS;
   const maxReverse = c.maxReverseSpeedKmh * KMH_TO_MS;
   let nextForward = vForward;
 
   if (input.handbrake) {
     nextForward = moveTowardZero(nextForward, c.handbrakeDeceleration * dt);
-  } else if (car.throttleInput > 0.001) {
-    if (nextForward < -0.2) {
-      nextForward = moveTowardZero(nextForward, maxBrakingAccel * car.throttleInput * dt);
+  } else if (input.throttle) {
+    if (nextForward < 0) {
+      nextForward = moveTowardZero(nextForward, c.brakeDeceleration * dt);
     } else {
       const speedRatio = Math.min(nextForward / maxForward, 1);
       const accelScale = 1 - speedRatio * (1 - c.topEndAccelFactor);
-      nextForward = Math.min(
-        maxForward,
-        nextForward + c.acceleration * accelScale * car.throttleInput * dt
-      );
+      nextForward = Math.min(maxForward, nextForward + c.acceleration * accelScale * dt);
     }
-  } else if (car.brakeInput > 0.001) {
+  } else if (input.brake) {
     if (nextForward > 0.2) {
-      nextForward = Math.max(
-        0,
-        nextForward - maxBrakingAccel * car.brakeInput * dt
-      );
+      nextForward = Math.max(0, nextForward - c.brakeDeceleration * dt);
     } else {
-      nextForward = Math.max(
-        -maxReverse,
-        nextForward - c.reverseAcceleration * car.brakeInput * dt
-      );
+      nextForward = Math.max(-maxReverse, nextForward - c.reverseAcceleration * dt);
     }
   } else {
     nextForward = moveTowardZero(nextForward, c.coastDeceleration * dt);
   }
 
-  if (car.surface === 'grass') {
-    const dragScale =
-      c.grassPartialDragFloor + (1 - c.grassPartialDragFloor) * offRoadFactor;
-    nextForward = moveTowardZero(nextForward, c.grassDragDeceleration * dragScale * dt);
+  if (surface === 'grass') {
+    nextForward = moveTowardZero(nextForward, c.grassDragDeceleration * dt);
   }
 
   return nextForward;
 }
 
-function updateHeadingAndAssist(
-  car,
-  vForward,
-  speedRatio,
-  input,
-  totalGrip,
-  frictionCircleFactor,
-  prevSlipDeg,
-  dt,
-  c
-) {
-  // Max steering angle shrinks smoothly as speed rises (1.0 at 0 km/h -> 0.25 at 220 km/h)
-  const steerSpeedScale = 1 - speedRatio * (1 - c.highSpeedSteerFactor);
-  car.effectiveSteer = car.steerInput * steerSpeedScale;
+function updateSteeringAndHeading(car, vForward, input, totalGrip, dt, c) {
+  const targetSteer = (input.left ? 1 : 0) - (input.right ? 1 : 0);
+  const steerBlend = 1 - Math.exp(-c.steerResponseRate * dt);
+  car.steerInput += (targetSteer - car.steerInput) * steerBlend;
 
   const absSpeed = Math.abs(vForward);
   if (absSpeed < c.minSteerSpeedMs) {
@@ -473,78 +327,45 @@ function updateHeadingAndAssist(
     (absSpeed - c.minSteerSpeedMs) / (c.fullSteerSpeedMs - c.minSteerSpeedMs),
     1
   );
+
+  const maxForward = c.maxForwardSpeedKmh * KMH_TO_MS;
+  const speedRatio = Math.min(absSpeed / maxForward, 1);
+  const highSpeedFactor = 1 - speedRatio * (1 - c.highSpeedSteerFactor);
   const reverseSign = vForward < 0 ? -1 : 1;
 
-  // Heavy braking trims available front cornering grip via friction circle -> gentle push wide
-  const frontGripScale =
-    Math.min(totalGrip, 1.2) * (0.4 + 0.6 * frictionCircleFactor);
-  const turnBoost = input.handbrake ? c.handbrakeTurnBoost : 1.0;
+  // Front grip limits how tightly the nose turns; low grip causes understeer
+  const frontGripFactor = Math.min(totalGrip, 1.25);
+  let turnAssist = 1.0;
+  if (input.handbrake) {
+    turnAssist = c.handbrakeTurnBoost;
+  } else if (input.brake && vForward > c.minSteerSpeedMs && Math.abs(car.steerInput) > 0.1) {
+    turnAssist = c.trailBrakeTurnBoost;
+  }
 
-  let yawRate =
-    car.effectiveSteer *
+  const turnRate =
+    car.steerInput *
     c.maxTurnRateRadPerSec *
     lowSpeedFactor *
-    frontGripScale *
-    turnBoost *
+    highSpeedFactor *
+    frontGripFactor *
+    turnAssist *
     reverseSign;
 
-  // Stability assist gently straightens oversteer above ~6 degrees (bypassed by handbrake)
-  if (
-    !input.handbrake &&
-    c.stabilityAssist > 0 &&
-    vForward > c.minSteerSpeedMs &&
-    Math.abs(prevSlipDeg) > c.stabilityThresholdDeg
-  ) {
-    const excessDeg = Math.abs(prevSlipDeg) - c.stabilityThresholdDeg;
-    const assistStrength = Math.min(excessDeg / 18, 1.5) * c.stabilityAssist;
-    yawRate += -Math.sign(prevSlipDeg) * assistStrength * c.stabilityAssistMaxYawRate;
-  }
-
-  car.heading += yawRate * dt;
+  car.heading += turnRate * dt;
 }
 
-/**
- * Progressive slip-angle curve: peaks around 8 degrees and eases gently
- * to >= 85% at larger angles so slides remain catchable without a hard cliff.
- */
-function computeProgressiveSlipFactor(absSlipDeg, c) {
-  const peak = Math.max(c.peakSlipAngleDeg, 0.5);
-  if (absSlipDeg <= peak) {
-    return 0.95 + 0.05 * (absSlipDeg / peak);
-  }
-  const span = Math.max(c.slideGripDropoffSpanDeg, 1);
-  const t = Math.min((absSlipDeg - peak) / span, 1);
-  const smooth = t * t * (3 - 2 * t);
-  return 1.0 - smooth * (1.0 - c.minSlideGripFactor);
-}
-
-function computeRearLateralGrip(
-  car,
-  input,
-  vForward,
-  availableLateralAccel,
-  maxLateralAccel,
-  c
-) {
+function computeRearGrip(car, input, vForward, totalGrip, c) {
   if (input.handbrake) {
-    // Handbrake locks rear grip to 0.3 for intentional drifts
-    return maxLateralAccel * c.handbrakeRearGripFactor;
+    // Handbrake locks rear grip to 0.3 (still scaled by surface & car.gripMultiplier)
+    return c.handbrakeRearGripFactor * totalGrip;
   }
 
-  // Trail-braking reduces rear grip by at most 10%, and only above 50% steering
-  const absSteer = Math.abs(car.steerInput);
-  if (
-    car.brakeInput > 0.1 &&
-    vForward > c.minSteerSpeedMs &&
-    absSteer > c.trailBrakeMinSteer
-  ) {
-    const steerExcess =
-      (absSteer - c.trailBrakeMinSteer) / Math.max(1 - c.trailBrakeMinSteer, 0.01);
-    const rearLoss = c.trailBrakeMaxRearLoss * steerExcess * car.brakeInput;
-    return availableLateralAccel * (1 - rearLoss);
+  // Trail-braking: hard braking while steering reduces rear grip slightly to rotate the car
+  if (input.brake && vForward > c.minSteerSpeedMs && Math.abs(car.steerInput) > 0.1) {
+    return c.trailBrakeRearGripFactor * totalGrip;
   }
 
-  return availableLateralAccel;
+  return totalGrip;
 }
 
 function resolveBarrierCollisions(car, track, c) {
@@ -578,18 +399,7 @@ function resolveBarrierCollisions(car, track, c) {
   }
 }
 
-function updateTelemetryAndVisualTilt(
-  car,
-  forward,
-  right,
-  actualLongAccel,
-  actualLateralAccel,
-  actualLateralDelta,
-  maxBrakingAccel,
-  maxLateralAccel,
-  dt,
-  c
-) {
+function updateTelemetryAndVisualTilt(car, forward, right, prevForward, dt, c) {
   const vForward = car.velocity.dot(forward);
   const vLateral = car.velocity.dot(right);
   const groundSpeed = car.velocity.length();
@@ -604,26 +414,16 @@ function updateTelemetryAndVisualTilt(
     car.slipAngleDeg = 0;
   }
 
-  car.longitudinalG = actualLongAccel / GRAVITY;
-  car.lateralG = actualLateralAccel / GRAVITY;
-
-  const longUse = Math.abs(actualLongAccel) / Math.max(maxBrakingAccel, 0.01);
-  const latUse = actualLateralDelta / Math.max(maxLateralAccel * dt, 0.001);
-  car.gripUsagePct = Math.round(Math.min(Math.hypot(longUse, latUse), 1.5) * 100);
-
   // Visual weight transfer: accel squats nose up (+X), braking dives nose down (-X)
-  const pitchNorm = THREE.MathUtils.clamp(
-    actualLongAccel / Math.max(maxBrakingAccel, 1),
-    -1,
-    1
-  );
+  const accelLong = (vForward - prevForward) / dt;
+  const pitchNorm = THREE.MathUtils.clamp(accelLong / c.brakeDeceleration, -1, 1);
   car.targetPitch =
     pitchNorm >= 0 ? pitchNorm * c.bodyPitchAccelRad : pitchNorm * c.bodyPitchBrakeRad;
 
-  // Body rolls outward during cornering (driven by effective steering & lateral g)
+  // Body rolls outward during cornering (driven by steering & lateral velocity)
   const speedFactor = Math.min(groundSpeed / 25, 1);
   const rollDrive = THREE.MathUtils.clamp(
-    car.effectiveSteer * speedFactor * 0.7 - car.lateralG * 0.25,
+    car.steerInput * speedFactor * 0.7 - vLateral * 0.05,
     -1,
     1
   );
@@ -638,7 +438,7 @@ function animateWheelsAndSteering(car, dt, c) {
   const wheelRadius = c.wheelHeight * 0.5;
   car.wheelSpinAngle -= (car.forwardSpeed * dt) / wheelRadius;
 
-  const visualSteer = car.effectiveSteer * c.maxFrontWheelVisualAngle;
+  const visualSteer = car.steerInput * c.maxFrontWheelVisualAngle;
   for (const wheel of car.wheels) {
     if (wheel.isFront) {
       wheel.pivot.rotation.y = visualSteer;
@@ -654,14 +454,6 @@ function animateWheelsAndSteering(car, dt, c) {
     car.steeringWheel.rotation.z =
       car.steerInput * CONFIG.camera.steeringWheelMaxTurnRad + curbJitter;
   }
-}
-
-function moveToward(current, target, maxStep) {
-  const diff = target - current;
-  if (Math.abs(diff) <= maxStep) {
-    return target;
-  }
-  return current + Math.sign(diff) * maxStep;
 }
 
 function moveTowardZero(value, amount) {

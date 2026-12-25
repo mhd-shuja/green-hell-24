@@ -119,20 +119,6 @@ export function createTrack() {
     return onRoad ? 'road' : 'grass';
   }
 
-  /**
-   * Returns 0 when inside the road edge, ramps smoothly from 0 to 1 while
-   * straddling the edge (one wheel on grass), and reaches 1 when fully off-road.
-   */
-  function getOffRoadFactor(position, carHalfWidth, lateralInfo = null) {
-    const info = lateralInfo || getLateralInfo(position);
-    const roadHalfWidth = cfg.roadWidth * 0.5;
-    const beyondEdge = Math.abs(info.signedLateral) - roadHalfWidth;
-    if (beyondEdge <= 0) {
-      return 0;
-    }
-    return THREE.MathUtils.clamp(beyondEdge / Math.max(carHalfWidth, 0.1), 0, 1);
-  }
-
   const barrierInnerOffset = cfg.roadWidth * 0.5 + cfg.barrierOffset;
 
   return {
@@ -147,7 +133,6 @@ export function createTrack() {
     isOnRoad,
     getLateralInfo,
     getSurfaceAt,
-    getOffRoadFactor,
   };
 }
 
