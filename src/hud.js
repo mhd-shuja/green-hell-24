@@ -44,6 +44,9 @@ export function createHud(track) {
   const debugPanel = document.getElementById('debug-panel');
   const debugSpeedElement = document.getElementById('debug-speed');
   const debugSlipElement = document.getElementById('debug-slip');
+  const debugLatGElement = document.getElementById('debug-lat-g');
+  const debugLongGElement = document.getElementById('debug-long-g');
+  const debugGripUseElement = document.getElementById('debug-grip-use');
   const debugSurfaceElement = document.getElementById('debug-surface');
   const debugGripElement = document.getElementById('debug-grip');
 
@@ -95,6 +98,9 @@ export function createHud(track) {
     const exactKmh = (Math.abs(car.speed) * 3.6).toFixed(1);
     debugSpeedElement.textContent = `${exactKmh} km/h`;
     debugSlipElement.textContent = `${car.slipAngleDeg.toFixed(1)}°`;
+    debugLatGElement.textContent = `${car.lateralG.toFixed(2)} g`;
+    debugLongGElement.textContent = `${car.longitudinalG.toFixed(2)} g`;
+    debugGripUseElement.textContent = `${car.gripUsagePct}%`;
     debugSurfaceElement.textContent = car.surface;
     debugSurfaceElement.className = `timing-value surface-${car.surface}`;
     debugGripElement.textContent = car.gripMultiplier.toFixed(2);

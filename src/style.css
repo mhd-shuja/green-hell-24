@@ -130,10 +130,17 @@ canvas {
   color: #cbd5e1;
 }
 
-#minimap-panel {
+.hud-right {
   position: absolute;
   top: 0;
   right: 0;
+  display: flex;
+  flex-direction: column;
+  align-items: flex-end;
+  gap: 10px;
+}
+
+#minimap-panel {
   padding: 8px;
   border-radius: 10px;
   background: rgba(15, 23, 42, 0.72);
@@ -153,6 +160,80 @@ canvas {
 .minimap-hint {
   margin-top: 4px;
   text-align: right;
-  font-size: 0.75rem;
+  font-size: 0.72rem;
   color: #cbd5e1;
+}
+
+#tuning-panel {
+  pointer-events: auto;
+  width: 256px;
+  max-height: calc(100vh - 280px);
+  padding: 10px 12px;
+  border-radius: 10px;
+  background: rgba(15, 23, 42, 0.86);
+  color: #f8fafc;
+  border: 1px solid rgba(255, 255, 255, 0.18);
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  font-variant-numeric: tabular-nums;
+}
+
+#tuning-panel[hidden] {
+  display: none;
+}
+
+#tuning-list {
+  overflow-y: auto;
+  display: flex;
+  flex-direction: column;
+  gap: 7px;
+  padding-right: 4px;
+}
+
+.tuning-row {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  font-size: 0.76rem;
+}
+
+.tuning-row-header {
+  display: flex;
+  justify-content: space-between;
+  color: #cbd5e1;
+}
+
+.tuning-val {
+  color: #f8fafc;
+  font-weight: 600;
+}
+
+.tuning-row input[type='range'] {
+  width: 100%;
+  accent-color: #38bdf8;
+  cursor: pointer;
+}
+
+.tuning-actions {
+  display: flex;
+  gap: 8px;
+  padding-top: 4px;
+  border-top: 1px solid rgba(255, 255, 255, 0.14);
+}
+
+.tuning-actions button {
+  flex: 1;
+  padding: 6px 8px;
+  border-radius: 6px;
+  border: 1px solid rgba(255, 255, 255, 0.2);
+  background: #1e293b;
+  color: #f8fafc;
+  font-size: 0.78rem;
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.tuning-actions button:hover {
+  background: #334155;
 }

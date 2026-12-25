@@ -6,6 +6,7 @@ import { createCameraSystem, snapCamera, toggleCameraMode, updateCamera } from '
 import { createHud } from './hud.js';
 import { createTrack } from './track.js';
 import { createLapTimer } from './lapTimer.js';
+import { createTuningPanel } from './tuning.js';
 
 function createRenderer() {
   const renderer = new THREE.WebGLRenderer({ antialias: true });
@@ -111,6 +112,7 @@ function createInputController({
   onToggleCamera,
   onToggleMinimap,
   onToggleDebug,
+  onToggleTuning,
   onResetCar,
 }) {
   const pressed = new Set();
@@ -122,7 +124,8 @@ function createInputController({
       event.code === 'ArrowLeft' ||
       event.code === 'ArrowRight' ||
       event.code === 'Space' ||
-      event.code === 'F3'
+      event.code === 'F3' ||
+      event.code === 'F4'
     ) {
       event.preventDefault();
     }
@@ -134,6 +137,8 @@ function createInputController({
         onToggleMinimap();
       } else if (event.code === 'F3') {
         onToggleDebug();
+      } else if (event.code === 'F4') {
+        onToggleTuning();
       } else if (event.code === 'KeyR') {
         onResetCar();
       }
@@ -180,6 +185,7 @@ function startGame() {
   const cameras = createCameraSystem(window.innerWidth / window.innerHeight, car);
   const lapTimer = createLapTimer(track, car.position);
   const hud = createHud(track);
+  const tuning = createTuningPanel();
 
   let latestLapState = lapTimer.getState();
 
@@ -194,6 +200,7 @@ function startGame() {
     onToggleCamera: () => toggleCameraMode(cameras, car),
     onToggleMinimap: () => hud.toggleMinimap(),
     onToggleDebug: () => hud.toggleDebug(),
+    onToggleTuning: () => tuning.toggle(),
     onResetCar: resetCarToRoad,
   });
 

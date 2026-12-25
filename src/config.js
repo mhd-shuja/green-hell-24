@@ -102,29 +102,53 @@ export const CONFIG = {
     // Speed & acceleration (speeds in km/h for easy tuning)
     maxForwardSpeedKmh: 220,
     maxReverseSpeedKmh: 45,
-    acceleration: 20, // m/s^2 from standstill
+    acceleration: 18, // m/s^2 from standstill
     topEndAccelFactor: 0.35, // keeps acceleration smooth as speed nears max
-    brakeDeceleration: 34, // m/s^2 when pressing S/Down while moving forward
     reverseAcceleration: 12, // m/s^2 when reversing
-    handbrakeDeceleration: 24, // m/s^2 longitudinal drag when holding Space
-    coastDeceleration: 6.5, // m/s^2 natural slowdown with no throttle
+    handbrakeDeceleration: 18, // m/s^2 longitudinal drag when holding Space
+    coastDeceleration: 5.5, // m/s^2 natural slowdown with no throttle
+
+    // Smooth input ramping (keyboard on/off smoothing)
+    steerRampUpRate: 4.0, // per second toward full steering target
+    steerReturnRate: 6.0, // per second returning toward center
+    brakeRampSeconds: 0.15, // seconds to reach full brake pressure
+    throttleRampSeconds: 0.2, // seconds to reach full throttle
+    inputReleaseRate: 10.0, // quick clean release when lifting off pedal
 
     // Steering & grip-based handling (ARCADE-SIM)
     defaultGripMultiplier: 1.0, // exposed as car.gripMultiplier for tires/rain
     minSteerSpeedMs: 0.6, // car won't turn while parked
-    fullSteerSpeedMs: 6.0, // ramps steering smoothly from 0 up to this speed
-    maxTurnRateRadPerSec: 2.35, // base yaw rate at low/medium speeds
-    highSpeedSteerFactor: 0.42, // steering gentleness multiplier at max speed
-    steerResponseRate: 10, // how quickly steering input reaches full lock
+    fullSteerSpeedMs: 5.0, // ramps steering smoothly from 0 up to this speed
+    maxTurnRateRadPerSec: 2.3, // base yaw rate at low/medium speeds
+    highSpeedSteerFactor: 0.25, // max steering shrinks to 25% at 220 km/h
     maxFrontWheelVisualAngle: 0.42, // radians (~24 degrees) for wheel mesh turn
-    maxLateralGripAccel: 26, // m/s^2 lateral cornering force at 1.0 grip
-    slideSpeedBleed: 0.42, // forward speed scrubbed per m/s of lateral slide
-    trailBrakeRearGripFactor: 0.72, // braking while steering trims rear grip slightly
-    trailBrakeTurnBoost: 1.18, // gentle rotation assist during trail-braking
+
+    // Downforce & friction circle (all grip forces expressed in g)
+    baseLateralG: 1.5, // baseline cornering grip
+    downforceLateralG: 1.2, // extra cornering grip added at 220 km/h
+    baseBrakingG: 1.6, // baseline braking grip
+    downforceBrakingG: 0.6, // extra braking grip added at 220 km/h
+    minLongitudinalLeftoverLateral: 0.32, // heavy braking gently understeers instead of locking
+
+    // Progressive slip-angle grip curve (no hard cliff)
+    peakSlipAngleDeg: 8.0, // grip peaks around 8 degrees of slip
+    slideGripDropoffSpanDeg: 18.0, // degrees past peak before settling at floor
+    minSlideGripFactor: 0.85, // holds >= 85% of peak grip when sliding further
+    slideSpeedBleed: 0.35, // forward speed scrubbed during wide slides
+
+    // Trail braking, handbrake, & stability assist
+    trailBrakeMinSteer: 0.5, // rear grip trim only starts above 50% steering
+    trailBrakeMaxRearLoss: 0.1, // up to 10% rear grip loss when trail-braking
     handbrakeRearGripFactor: 0.3, // Space locks rear grip to 0.3 for drifting
-    handbrakeTurnBoost: 1.32, // helps kick the tail out on handbrake
-    grassDragDeceleration: 18.0, // strong drag slowing the car down on grass
-    curbSteerVibrationAmp: 0.035, // subtle steering wheel jitter on curbs
+    handbrakeTurnBoost: 1.35, // helps initiate drifts on handbrake
+    stabilityAssist: 0.6, // 0 = off, 1 = full yaw damping above threshold
+    stabilityThresholdDeg: 6.0, // slip angle where stability assist engages
+    stabilityAssistMaxYawRate: 2.4, // rad/s restoring yaw rate at 1.0 assist
+
+    // Grass & curb feel
+    grassDragDeceleration: 9.5, // full grass drag only when fully off-road
+    grassPartialDragFloor: 0.25, // gentle drag when only one wheel touches grass
+    curbSteerVibrationAmp: 0.03, // subtle steering wheel jitter on curbs
 
     // Visual weight transfer (applied to body pivot, keeping wheels on road)
     bodyPitchAccelRad: 0.032, // nose pitches up when accelerating
@@ -136,7 +160,7 @@ export const CONFIG = {
     surfaceGrip: {
       road: 1.0,
       curb: 0.9,
-      grass: 0.5,
+      grass: 0.55,
     },
     collisionRadius: 1.05, // effective half-width for barrier wall hits
     barrierBounceRestitution: 0.35,
