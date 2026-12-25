@@ -32,6 +32,7 @@ export function createCameraSystem(aspectRatio, car = null) {
     forward: new THREE.Vector3(),
     right: new THREE.Vector3(),
     seatWorldOffset: new THREE.Vector3(),
+    shakeOffset: new THREE.Vector3(),
   };
 
   if (car) {
@@ -68,7 +69,7 @@ export function snapCamera(system, car) {
   const speedRatio = getSpeedRatio(car);
 
   if (system.mode === 'cockpit') {
-    updateCockpitPose(system, car, camCfg, 0);
+    updateCockpitPose(system, car, camCfg, 0, true);
     setCameraFov(system.camera, camCfg.cockpitFovDegrees);
     return;
   }
@@ -86,10 +87,10 @@ export function snapCamera(system, car) {
 export function updateCamera(system, car, dt) {
   const camCfg = CONFIG.camera;
   const speedRatio = getSpeedRatio(car);
+  system.shakeTime += dt;
 
   if (system.mode === 'cockpit') {
-    system.shakeTime += dt;
-    updateCockpitPose(system, car, camCfg, speedRatio);
+    updateCockpitPose(system, car, camCfg, speedRatio, false);
     const targetFov =
       camCfg.cockpitFovDegrees + speedRatio * camCfg.cockpitSpeedFovBoost;
     smoothCameraFov(system.camera, targetFov, camCfg.fovSmoothness, dt);
@@ -102,6 +103,8 @@ export function updateCamera(system, car, dt) {
 
   system.camera.position.lerp(system.desiredPosition, posBlend);
   system.lookTarget.lerp(system.desiredLookTarget, lookBlend);
+
+  applySurfaceAndImpactShake(system, car, camCfg);
   system.camera.lookAt(system.lookTarget);
   smoothCameraFov(system.camera, camCfg.fovDegrees, camCfg.fovSmoothness, dt);
 }
@@ -121,6 +124,7 @@ function computeChaseTargets(system, car, camCfg, speedRatio) {
   const carPos = car.mesh.position;
   const heading = car.mesh.rotation.y;
   getCarForward(heading, system.forward);
+  system.right.set(-system.forward.z, 0, system.forward.x);
 
   // Pull camera slightly back at high speed to widen peripheral road view
   const dynamicDistance =
@@ -137,7 +141,7 @@ function computeChaseTargets(system, car, camCfg, speedRatio) {
   system.desiredLookTarget.y += camCfg.lookHeight;
 }
 
-function updateCockpitPose(system, car, camCfg, speedRatio) {
+function updateCockpitPose(system, car, camCfg, speedRatio, skipShake) {
   const carPos = car.mesh.position;
   const heading = car.mesh.rotation.y;
 
@@ -150,23 +154,58 @@ function updateCockpitPose(system, car, camCfg, speedRatio) {
     .addScaledVector(system.right, seatX)
     .addScaledVector(system.forward, -seatZ);
 
-  // Subtle high-speed vibration in cockpit view
-  const shakeStrength = Math.pow(speedRatio, 1.5) * camCfg.cockpitShakeMaxOffset;
-  const shakeX = Math.sin(system.shakeTime * camCfg.cockpitShakeFreqX) * shakeStrength;
-  const shakeY = Math.cos(system.shakeTime * camCfg.cockpitShakeFreqY) * shakeStrength;
+  system.camera.position.copy(carPos).add(system.seatWorldOffset);
 
-  system.camera.position
-    .copy(carPos)
-    .add(system.seatWorldOffset)
-    .addScaledVector(system.right, shakeX);
-  system.camera.position.y += shakeY;
+  if (!skipShake) {
+    const baseShakeStrength =
+      Math.pow(speedRatio, 1.5) * camCfg.cockpitShakeMaxOffset;
+    const baseX = Math.sin(system.shakeTime * camCfg.cockpitShakeFreqX) * baseShakeStrength;
+    const baseY = Math.cos(system.shakeTime * camCfg.cockpitShakeFreqY) * baseShakeStrength;
+    system.camera.position.addScaledVector(system.right, baseX);
+    system.camera.position.y += baseY;
+  }
 
   system.lookTarget
     .copy(system.camera.position)
     .addScaledVector(system.forward, camCfg.cockpitLookAheadDistance);
   system.lookTarget.y += camCfg.cockpitLookHeightOffset;
 
+  if (!skipShake) {
+    applySurfaceAndImpactShake(system, car, camCfg);
+  }
+
   system.camera.lookAt(system.lookTarget);
+}
+
+function applySurfaceAndImpactShake(system, car, camCfg) {
+  const moveScale = Math.min(Math.abs(car.speed) / 22, 1);
+  let amp = 0;
+  let freq = 24;
+
+  if (car.surface === 'curb') {
+    amp += camCfg.curbCameraShakeAmp * moveScale;
+    freq = camCfg.curbCameraShakeFreq;
+  } else if (car.surface === 'grass') {
+    amp += camCfg.grassCameraShakeAmp * moveScale;
+    freq = camCfg.grassCameraShakeFreq;
+  }
+
+  if (car.collisionShakeTimer > 0) {
+    const impactScale = car.collisionShakeTimer / CONFIG.car.barrierShakeDuration;
+    amp += camCfg.barrierCameraShakeAmp * impactScale;
+    freq = camCfg.barrierCameraShakeFreq;
+  }
+
+  if (amp <= 0) {
+    return;
+  }
+
+  const sx = Math.sin(system.shakeTime * freq) * amp;
+  const sy = Math.cos(system.shakeTime * freq * 1.27) * amp * 0.75;
+  system.camera.position.addScaledVector(system.right, sx);
+  system.camera.position.y += sy;
+  system.lookTarget.addScaledVector(system.right, sx * 0.35);
+  system.lookTarget.y += sy * 0.35;
 }
 
 function getSpeedRatio(car) {

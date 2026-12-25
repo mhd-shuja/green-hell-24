@@ -61,7 +61,8 @@ canvas {
   text-transform: uppercase;
 }
 
-#timing-panel {
+#timing-panel,
+#debug-panel {
   min-width: 196px;
   padding: 10px 14px;
   border-radius: 8px;
@@ -72,6 +73,22 @@ canvas {
   display: flex;
   flex-direction: column;
   gap: 5px;
+}
+
+#debug-panel[hidden] {
+  display: none;
+}
+
+.surface-road {
+  color: #f8fafc;
+}
+
+.surface-curb {
+  color: #facc15;
+}
+
+.surface-grass {
+  color: #4ade80;
 }
 
 .timing-row {

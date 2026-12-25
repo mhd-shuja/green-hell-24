@@ -81,15 +81,58 @@ export function createTrack() {
     return dx * dx + dz * dz <= halfWidth * halfWidth;
   }
 
+  /**
+   * Computes track-relative coordinates at the nearest point to `position`.
+   * signedLateral is positive to the right of centerline, negative to the left.
+   */
+  function getLateralInfo(position) {
+    const distance = getNearestDistance(position);
+    const centerPoint = getPointAt(distance);
+    const tangent = getTangentAt(distance);
+    const right = new THREE.Vector3(-tangent.z, 0, tangent.x);
+    const dx = position.x - centerPoint.x;
+    const dz = position.z - centerPoint.z;
+    const signedLateral = dx * right.x + dz * right.z;
+    const curvature = getCurvatureAt(distance);
+    return { distance, centerPoint, tangent, right, signedLateral, curvature };
+  }
+
+  /**
+   * Detects the surface under the car ('road', 'curb', or 'grass')
+   * using isOnRoad() together with the inside corner curb bands.
+   */
+  function getSurfaceAt(position, lateralInfo = null) {
+    const info = lateralInfo || getLateralInfo(position);
+    const onRoad = isOnRoad(position);
+    const halfWidth = cfg.roadWidth * 0.5;
+
+    if (Math.abs(info.curvature) >= cfg.curbCurvatureThreshold) {
+      const curbSide = Math.sign(info.curvature);
+      const sideLateral = info.signedLateral * curbSide;
+      const curbInner = halfWidth - cfg.curbWidth * 0.35 - cfg.curbDetectionMargin;
+      const curbOuter = halfWidth + cfg.curbWidth * 0.65 + cfg.curbDetectionMargin * 0.5;
+      if (sideLateral >= curbInner && sideLateral <= curbOuter) {
+        return 'curb';
+      }
+    }
+
+    return onRoad ? 'road' : 'grass';
+  }
+
+  const barrierInnerOffset = cfg.roadWidth * 0.5 + cfg.barrierOffset;
+
   return {
     mesh: group,
     samples,
     totalLength,
+    barrierInnerOffset,
     getPointAt,
     getTangentAt,
     getCurvatureAt,
     getNearestDistance,
     isOnRoad,
+    getLateralInfo,
+    getSurfaceAt,
   };
 }
 

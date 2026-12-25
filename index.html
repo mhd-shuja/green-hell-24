@@ -35,11 +35,34 @@
             <span id="lap-best" class="timing-value">--:--.---</span>
           </div>
         </div>
+
+        <div id="debug-panel" hidden>
+          <div class="timing-row timing-header">
+            <span class="timing-label">Debug (F3)</span>
+            <span class="timing-value">Handling</span>
+          </div>
+          <div class="timing-row">
+            <span class="timing-label">Speed</span>
+            <span id="debug-speed" class="timing-value">0.0 km/h</span>
+          </div>
+          <div class="timing-row">
+            <span class="timing-label">Slip Angle</span>
+            <span id="debug-slip" class="timing-value">0.0&deg;</span>
+          </div>
+          <div class="timing-row">
+            <span class="timing-label">Surface</span>
+            <span id="debug-surface" class="timing-value">road</span>
+          </div>
+          <div class="timing-row">
+            <span class="timing-label">Grip Mult</span>
+            <span id="debug-grip" class="timing-value">1.00</span>
+          </div>
+        </div>
       </div>
 
       <div id="minimap-panel">
         <canvas id="minimap-canvas"></canvas>
-        <div class="minimap-hint">C: Cam &middot; M: Map &middot; R: Reset</div>
+        <div class="minimap-hint">C: Cam &middot; M: Map &middot; R: Reset &middot; F3: Debug</div>
       </div>
     </div>
     <script type="module" src="/src/main.js"></script>

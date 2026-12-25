@@ -41,20 +41,32 @@ export function createHud(track) {
   const lapBestElement = document.getElementById('lap-best');
   const minimapContainer = document.getElementById('minimap-panel');
   const minimapCanvas = document.getElementById('minimap-canvas');
+  const debugPanel = document.getElementById('debug-panel');
+  const debugSpeedElement = document.getElementById('debug-speed');
+  const debugSlipElement = document.getElementById('debug-slip');
+  const debugSurfaceElement = document.getElementById('debug-surface');
+  const debugGripElement = document.getElementById('debug-grip');
 
   let lastDisplayedSpeed = -1;
   let lastLapNumber = -1;
   let lastLapTimeValue = null;
   let bestLapTimeValue = null;
   let minimapVisible = CONFIG.minimap.visibleByDefault;
+  let debugVisible = false;
 
   const minimapState = setupMinimap(minimapCanvas, track);
   minimapContainer.hidden = !minimapVisible;
+  debugPanel.hidden = !debugVisible;
 
   return {
     toggleMinimap() {
       minimapVisible = !minimapVisible;
       minimapContainer.hidden = !minimapVisible;
+    },
+
+    toggleDebug() {
+      debugVisible = !debugVisible;
+      debugPanel.hidden = !debugVisible;
     },
 
     update(speedMs, car, lapState) {
@@ -69,11 +81,24 @@ export function createHud(track) {
         updateTimingElements(lapState);
       }
 
+      if (debugVisible && car) {
+        updateDebugElements(car);
+      }
+
       if (minimapVisible && minimapState && car) {
         drawMinimap(minimapState, car);
       }
     },
   };
+
+  function updateDebugElements(car) {
+    const exactKmh = (Math.abs(car.speed) * 3.6).toFixed(1);
+    debugSpeedElement.textContent = `${exactKmh} km/h`;
+    debugSlipElement.textContent = `${car.slipAngleDeg.toFixed(1)}°`;
+    debugSurfaceElement.textContent = car.surface;
+    debugSurfaceElement.className = `timing-value surface-${car.surface}`;
+    debugGripElement.textContent = car.gripMultiplier.toFixed(2);
+  }
 
   function updateTimingElements(lapState) {
     if (lapState.lapNumber !== lastLapNumber) {

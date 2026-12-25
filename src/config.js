@@ -34,7 +34,8 @@ export const CONFIG = {
     curbElevation: 0.04,
     curbSegmentLength: 3.0,
     curbCurvatureThreshold: 0.0085, // rad/m (~118m radius or tighter gets inside curbs)
-    barrierOffset: 2.6, // meters outside road edges
+    curbDetectionMargin: 0.55, // accounts for car wheel width touching apex curbs
+    barrierOffset: 4.0, // meters outside road edges (leaves drivable grass shoulder)
     barrierWidth: 0.55,
     barrierHeight: 1.05,
     barrierColor: 0xd1d5db,
@@ -105,16 +106,43 @@ export const CONFIG = {
     topEndAccelFactor: 0.35, // keeps acceleration smooth as speed nears max
     brakeDeceleration: 34, // m/s^2 when pressing S/Down while moving forward
     reverseAcceleration: 12, // m/s^2 when reversing
-    handbrakeDeceleration: 44, // m/s^2 when holding Space
+    handbrakeDeceleration: 24, // m/s^2 longitudinal drag when holding Space
     coastDeceleration: 6.5, // m/s^2 natural slowdown with no throttle
 
-    // Steering behavior
+    // Steering & grip-based handling (ARCADE-SIM)
+    defaultGripMultiplier: 1.0, // exposed as car.gripMultiplier for tires/rain
     minSteerSpeedMs: 0.6, // car won't turn while parked
     fullSteerSpeedMs: 6.0, // ramps steering smoothly from 0 up to this speed
-    maxTurnRateRadPerSec: 2.4, // base turn speed at low/medium speeds
-    highSpeedSteerFactor: 0.35, // steering gentleness multiplier at max speed
+    maxTurnRateRadPerSec: 2.35, // base yaw rate at low/medium speeds
+    highSpeedSteerFactor: 0.42, // steering gentleness multiplier at max speed
     steerResponseRate: 10, // how quickly steering input reaches full lock
     maxFrontWheelVisualAngle: 0.42, // radians (~24 degrees) for wheel mesh turn
+    maxLateralGripAccel: 26, // m/s^2 lateral cornering force at 1.0 grip
+    slideSpeedBleed: 0.42, // forward speed scrubbed per m/s of lateral slide
+    trailBrakeRearGripFactor: 0.72, // braking while steering trims rear grip slightly
+    trailBrakeTurnBoost: 1.18, // gentle rotation assist during trail-braking
+    handbrakeRearGripFactor: 0.3, // Space locks rear grip to 0.3 for drifting
+    handbrakeTurnBoost: 1.32, // helps kick the tail out on handbrake
+    grassDragDeceleration: 18.0, // strong drag slowing the car down on grass
+    curbSteerVibrationAmp: 0.035, // subtle steering wheel jitter on curbs
+
+    // Visual weight transfer (applied to body pivot, keeping wheels on road)
+    bodyPitchAccelRad: 0.032, // nose pitches up when accelerating
+    bodyPitchBrakeRad: 0.048, // nose dives forward when braking
+    bodyRollMaxRad: 0.065, // body leans outward during cornering
+    bodyTiltSmoothness: 10,
+
+    // Surface grip multipliers & barrier collisions
+    surfaceGrip: {
+      road: 1.0,
+      curb: 0.9,
+      grass: 0.5,
+    },
+    collisionRadius: 1.05, // effective half-width for barrier wall hits
+    barrierBounceRestitution: 0.35,
+    barrierSpeedRetain: 0.25, // removes 75% of speed on wall impact
+    barrierShakeDuration: 0.28,
+    minCollisionImpactSpeedMs: 3.0,
   },
 
   camera: {
@@ -138,9 +166,17 @@ export const CONFIG = {
     cockpitLookHeightOffset: -0.08, // slight downward tilt to frame road + dash
     cockpitFovDegrees: 68,
     cockpitSpeedFovBoost: 8.0, // FOV widens at high speed for speed sensation
-    cockpitShakeMaxOffset: 0.022, // meters of high-speed vibration
+    cockpitShakeMaxOffset: 0, // 0 keeps cockpit view rock-solid; raise slightly for vibration
     cockpitShakeFreqX: 23,
     cockpitShakeFreqY: 31,
+
+    // Surface & barrier collision camera feedback
+    curbCameraShakeAmp: 0.012,
+    curbCameraShakeFreq: 38,
+    grassCameraShakeAmp: 0.028,
+    grassCameraShakeFreq: 24,
+    barrierCameraShakeAmp: 0.16,
+    barrierCameraShakeFreq: 46,
 
     dashboardWidth: 1.38,
     dashboardHeight: 0.24,

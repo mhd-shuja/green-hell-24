@@ -2,6 +2,7 @@ import * as THREE from 'three';
 import { CONFIG } from './config.js';
 
 const KMH_TO_MS = 1 / 3.6;
+const RAD_TO_DEG = 180 / Math.PI;
 
 /**
  * Builds a simple box-based car mesh and returns the car state object.
@@ -10,6 +11,8 @@ const KMH_TO_MS = 1 / 3.6;
 export function createCar() {
   const c = CONFIG.car;
   const group = new THREE.Group();
+  const bodyPivot = new THREE.Group();
+  group.add(bodyPivot);
 
   const bodyMaterial = new THREE.MeshStandardMaterial({
     color: c.bodyColor,
@@ -35,7 +38,7 @@ export function createCar() {
   bodyMesh.position.y = chassisCenterY;
   bodyMesh.castShadow = true;
   bodyMesh.receiveShadow = true;
-  group.add(bodyMesh);
+  bodyPivot.add(bodyMesh);
 
   // Cabin sits slightly toward the rear so it's easy to tell front from back
   const cabinGeometry = new THREE.BoxGeometry(c.cabinWidth, c.cabinHeight, c.cabinLength);
@@ -43,7 +46,7 @@ export function createCar() {
   cabinMesh.position.set(0, chassisCenterY + c.bodyHeight * 0.5 + c.cabinHeight * 0.5, 0.25);
   cabinMesh.castShadow = true;
   cabinMesh.receiveShadow = true;
-  group.add(cabinMesh);
+  bodyPivot.add(cabinMesh);
 
   const wheelGeometry = new THREE.BoxGeometry(c.wheelWidth, c.wheelHeight, c.wheelLength);
   const wheels = createWheelMeshes(wheelGeometry, wheelMaterial, c, wheelRadius);
@@ -56,17 +59,30 @@ export function createCar() {
 
   return {
     mesh: group,
+    bodyPivot,
     cabinMesh,
     cockpitMesh: cockpitGroup,
     steeringWheel,
     wheels,
     position: new THREE.Vector3(0, 0, 0),
     prevPosition: new THREE.Vector3(0, 0, 0),
+    velocity: new THREE.Vector3(0, 0, 0),
     heading: 0, // radians around +Y; 0 points toward -Z
     prevHeading: 0,
-    speed: 0, // signed forward speed in m/s (negative = reverse)
+    speed: 0, // signed ground speed in m/s (negative = reverse)
+    forwardSpeed: 0,
+    lateralSpeed: 0,
+    slipAngleDeg: 0,
+    surface: 'road',
+    gripMultiplier: c.defaultGripMultiplier, // multiplied into ALL grip calculations
     steerInput: 0, // smoothed steering in [-1, 1]
     wheelSpinAngle: 0,
+    bodyPitch: 0,
+    bodyRoll: 0,
+    targetPitch: 0,
+    targetRoll: 0,
+    collisionShakeTimer: 0,
+    vibrationTime: 0,
   };
 }
 
@@ -154,120 +170,273 @@ function createWheelMeshes(geometry, material, c, wheelRadius) {
 
 /**
  * Advances car physics by one fixed timestep (dt in seconds).
+ * Uses a grip-based 2D velocity model separate from heading.
  */
-export function updateCar(car, input, dt) {
+export function updateCar(car, input, dt, track = null) {
+  const c = CONFIG.car;
   car.prevPosition.copy(car.position);
   car.prevHeading = car.heading;
+  car.vibrationTime += dt;
+  car.collisionShakeTimer = Math.max(0, car.collisionShakeTimer - dt);
 
-  updateLongitudinalSpeed(car, input, dt);
-  updateSteeringAndHeading(car, input, dt);
-  moveCarForward(car, dt);
-  animateWheels(car, dt);
+  const lateralInfo = track ? track.getLateralInfo(car.position) : null;
+  car.surface = track ? track.getSurfaceAt(car.position, lateralInfo) : 'road';
+
+  const surfaceGrip = c.surfaceGrip[car.surface] ?? 1.0;
+  // Every grip calculation in the car multiplies by car.gripMultiplier
+  const totalGrip = surfaceGrip * Math.max(0, car.gripMultiplier);
+
+  const forward = getCarForward(car.heading);
+  const right = getCarRight(forward);
+
+  let vForward = car.velocity.dot(forward);
+  let vLateral = car.velocity.dot(right);
+
+  const prevForward = vForward;
+  vForward = applyLongitudinalForces(vForward, input, car.surface, dt, c);
+  updateSteeringAndHeading(car, vForward, input, totalGrip, dt, c);
+
+  // Recompute car axes after turning so turning turns velocity into lateral demand
+  const newForward = getCarForward(car.heading);
+  const newRight = getCarRight(newForward);
+  const worldVel = new THREE.Vector3()
+    .addScaledVector(forward, vForward)
+    .addScaledVector(right, vLateral);
+
+  vForward = worldVel.dot(newForward);
+  vLateral = worldVel.dot(newRight);
+
+  const rearGrip = computeRearGrip(car, input, vForward, totalGrip, c);
+  const maxLateralChange = c.maxLateralGripAccel * rearGrip * dt;
+  const excessSlide = Math.max(0, Math.abs(vLateral) - maxLateralChange);
+
+  // Lateral grip pulls velocity toward the direction the car is facing
+  vLateral = moveTowardZero(vLateral, maxLateralChange);
+
+  // Sliding beyond tire grip scrubs forward speed
+  if (excessSlide > 0) {
+    vForward = moveTowardZero(vForward, Math.abs(vLateral) * c.slideSpeedBleed * dt);
+  }
+
+  // Extra grass drag slows lateral sliding too
+  if (car.surface === 'grass') {
+    vLateral = moveTowardZero(vLateral, c.grassDragDeceleration * 0.5 * dt);
+  }
+
+  car.velocity
+    .set(0, 0, 0)
+    .addScaledVector(newForward, vForward)
+    .addScaledVector(newRight, vLateral);
+
+  car.position.addScaledVector(car.velocity, dt);
+
+  if (track) {
+    resolveBarrierCollisions(car, track, c);
+  }
+
+  updateTelemetryAndVisualTilt(car, newForward, newRight, prevForward, dt, c);
+  animateWheelsAndSteering(car, dt, c);
 }
 
 /**
- * Applies car position and heading to the Three.js mesh.
- * alpha in [0, 1] blends between the previous and current physics step
- * so movement stays silky smooth on monitors faster than 60 Hz.
+ * Resets velocity and tilt state cleanly (e.g. on spawn or R-key reset).
+ */
+export function resetCarDynamics(car) {
+  car.velocity.set(0, 0, 0);
+  car.speed = 0;
+  car.forwardSpeed = 0;
+  car.lateralSpeed = 0;
+  car.slipAngleDeg = 0;
+  car.steerInput = 0;
+  car.bodyPitch = 0;
+  car.bodyRoll = 0;
+  car.targetPitch = 0;
+  car.targetRoll = 0;
+  car.collisionShakeTimer = 0;
+}
+
+/**
+ * Applies car position, heading, and visual body pitch/roll to the Three.js mesh.
+ * alpha in [0, 1] blends between the previous and current physics step.
  */
 export function syncCarMesh(car, alpha = 1) {
   car.mesh.position.lerpVectors(car.prevPosition, car.position, alpha);
   const blendedHeading = lerpAngle(car.prevHeading, car.heading, alpha);
   car.mesh.rotation.y = blendedHeading;
+
+  if (car.bodyPivot) {
+    car.bodyPivot.rotation.x = car.bodyPitch;
+    car.bodyPivot.rotation.z = car.bodyRoll;
+  }
 }
 
 /**
- * Returns the car's world-space forward unit vector (at current physics heading).
+ * Returns the car's world-space forward unit vector (at the given heading).
  */
 export function getCarForward(heading, target = new THREE.Vector3()) {
   return target.set(-Math.sin(heading), 0, -Math.cos(heading));
 }
 
-function updateLongitudinalSpeed(car, input, dt) {
-  const c = CONFIG.car;
-  const maxForward = c.maxForwardSpeedKmh * KMH_TO_MS;
-  const maxReverse = c.maxReverseSpeedKmh * KMH_TO_MS;
-
-  if (input.handbrake) {
-    car.speed = moveTowardZero(car.speed, c.handbrakeDeceleration * dt);
-    return;
-  }
-
-  if (input.throttle) {
-    if (car.speed < 0) {
-      // Pressing gas while reversing acts as braking first for snappy control
-      car.speed = moveTowardZero(car.speed, c.brakeDeceleration * dt);
-    } else {
-      // Ease acceleration down smoothly as we approach top speed
-      const speedRatio = Math.min(car.speed / maxForward, 1);
-      const accelScale = 1 - speedRatio * (1 - c.topEndAccelFactor);
-      car.speed = Math.min(maxForward, car.speed + c.acceleration * accelScale * dt);
-    }
-    return;
-  }
-
-  if (input.brake) {
-    if (car.speed > 0.2) {
-      car.speed = Math.max(0, car.speed - c.brakeDeceleration * dt);
-    } else {
-      car.speed = Math.max(-maxReverse, car.speed - c.reverseAcceleration * dt);
-    }
-    return;
-  }
-
-  // No throttle or brake pressed: coast smoothly to a stop
-  car.speed = moveTowardZero(car.speed, c.coastDeceleration * dt);
+function getCarRight(forward, target = new THREE.Vector3()) {
+  return target.set(-forward.z, 0, forward.x);
 }
 
-function updateSteeringAndHeading(car, input, dt) {
-  const c = CONFIG.car;
-  const targetSteer = (input.left ? 1 : 0) - (input.right ? 1 : 0);
+function applyLongitudinalForces(vForward, input, surface, dt, c) {
+  const maxForward = c.maxForwardSpeedKmh * KMH_TO_MS;
+  const maxReverse = c.maxReverseSpeedKmh * KMH_TO_MS;
+  let nextForward = vForward;
 
-  // Smooth steering angle so keyboard taps don't snap instantly
+  if (input.handbrake) {
+    nextForward = moveTowardZero(nextForward, c.handbrakeDeceleration * dt);
+  } else if (input.throttle) {
+    if (nextForward < 0) {
+      nextForward = moveTowardZero(nextForward, c.brakeDeceleration * dt);
+    } else {
+      const speedRatio = Math.min(nextForward / maxForward, 1);
+      const accelScale = 1 - speedRatio * (1 - c.topEndAccelFactor);
+      nextForward = Math.min(maxForward, nextForward + c.acceleration * accelScale * dt);
+    }
+  } else if (input.brake) {
+    if (nextForward > 0.2) {
+      nextForward = Math.max(0, nextForward - c.brakeDeceleration * dt);
+    } else {
+      nextForward = Math.max(-maxReverse, nextForward - c.reverseAcceleration * dt);
+    }
+  } else {
+    nextForward = moveTowardZero(nextForward, c.coastDeceleration * dt);
+  }
+
+  if (surface === 'grass') {
+    nextForward = moveTowardZero(nextForward, c.grassDragDeceleration * dt);
+  }
+
+  return nextForward;
+}
+
+function updateSteeringAndHeading(car, vForward, input, totalGrip, dt, c) {
+  const targetSteer = (input.left ? 1 : 0) - (input.right ? 1 : 0);
   const steerBlend = 1 - Math.exp(-c.steerResponseRate * dt);
   car.steerInput += (targetSteer - car.steerInput) * steerBlend;
 
-  const absSpeed = Math.abs(car.speed);
+  const absSpeed = Math.abs(vForward);
   if (absSpeed < c.minSteerSpeedMs) {
     return;
   }
 
-  // Ramp steering authority up from standstill so low-speed turns aren't twitchy
   const lowSpeedFactor = Math.min(
     (absSpeed - c.minSteerSpeedMs) / (c.fullSteerSpeedMs - c.minSteerSpeedMs),
     1
   );
 
-  // Make steering gentler at high speeds so the car feels stable on straights
   const maxForward = c.maxForwardSpeedKmh * KMH_TO_MS;
   const speedRatio = Math.min(absSpeed / maxForward, 1);
   const highSpeedFactor = 1 - speedRatio * (1 - c.highSpeedSteerFactor);
+  const reverseSign = vForward < 0 ? -1 : 1;
 
-  // Reverse steering direction when driving backward
-  const reverseSign = car.speed < 0 ? -1 : 1;
+  // Front grip limits how tightly the nose turns; low grip causes understeer
+  const frontGripFactor = Math.min(totalGrip, 1.25);
+  let turnAssist = 1.0;
+  if (input.handbrake) {
+    turnAssist = c.handbrakeTurnBoost;
+  } else if (input.brake && vForward > c.minSteerSpeedMs && Math.abs(car.steerInput) > 0.1) {
+    turnAssist = c.trailBrakeTurnBoost;
+  }
 
   const turnRate =
     car.steerInput *
     c.maxTurnRateRadPerSec *
     lowSpeedFactor *
     highSpeedFactor *
+    frontGripFactor *
+    turnAssist *
     reverseSign;
 
   car.heading += turnRate * dt;
 }
 
-function moveCarForward(car, dt) {
-  const forwardX = -Math.sin(car.heading);
-  const forwardZ = -Math.cos(car.heading);
-  car.position.x += forwardX * car.speed * dt;
-  car.position.z += forwardZ * car.speed * dt;
+function computeRearGrip(car, input, vForward, totalGrip, c) {
+  if (input.handbrake) {
+    // Handbrake locks rear grip to 0.3 (still scaled by surface & car.gripMultiplier)
+    return c.handbrakeRearGripFactor * totalGrip;
+  }
+
+  // Trail-braking: hard braking while steering reduces rear grip slightly to rotate the car
+  if (input.brake && vForward > c.minSteerSpeedMs && Math.abs(car.steerInput) > 0.1) {
+    return c.trailBrakeRearGripFactor * totalGrip;
+  }
+
+  return totalGrip;
 }
 
-function animateWheels(car, dt) {
-  const c = CONFIG.car;
+function resolveBarrierCollisions(car, track, c) {
+  const info = track.getLateralInfo(car.position);
+  const wallLimit = track.barrierInnerOffset - c.collisionRadius;
+  const absLateral = Math.abs(info.signedLateral);
+
+  if (absLateral <= wallLimit) {
+    return;
+  }
+
+  const wallSide = Math.sign(info.signedLateral);
+  const penetration = absLateral - wallLimit;
+  // Push the car cleanly back inside the wall
+  car.position.addScaledVector(info.right, -wallSide * penetration);
+
+  const preImpactSpeed = car.velocity.length();
+  const outwardSpeed = car.velocity.dot(info.right) * wallSide;
+
+  // Remove most of the speed on impact and bounce back off the barrier
+  car.velocity.multiplyScalar(c.barrierSpeedRetain);
+  if (outwardSpeed > 0) {
+    car.velocity.addScaledVector(
+      info.right,
+      -wallSide * outwardSpeed * (c.barrierSpeedRetain + c.barrierBounceRestitution)
+    );
+  }
+
+  if (preImpactSpeed >= c.minCollisionImpactSpeedMs) {
+    car.collisionShakeTimer = c.barrierShakeDuration;
+  }
+}
+
+function updateTelemetryAndVisualTilt(car, forward, right, prevForward, dt, c) {
+  const vForward = car.velocity.dot(forward);
+  const vLateral = car.velocity.dot(right);
+  const groundSpeed = car.velocity.length();
+
+  car.forwardSpeed = vForward;
+  car.lateralSpeed = vLateral;
+  car.speed = vForward < -0.2 ? -groundSpeed : groundSpeed;
+
+  if (groundSpeed > c.minSteerSpeedMs) {
+    car.slipAngleDeg = Math.atan2(vLateral, Math.abs(vForward)) * RAD_TO_DEG;
+  } else {
+    car.slipAngleDeg = 0;
+  }
+
+  // Visual weight transfer: accel squats nose up (+X), braking dives nose down (-X)
+  const accelLong = (vForward - prevForward) / dt;
+  const pitchNorm = THREE.MathUtils.clamp(accelLong / c.brakeDeceleration, -1, 1);
+  car.targetPitch =
+    pitchNorm >= 0 ? pitchNorm * c.bodyPitchAccelRad : pitchNorm * c.bodyPitchBrakeRad;
+
+  // Body rolls outward during cornering (driven by steering & lateral velocity)
+  const speedFactor = Math.min(groundSpeed / 25, 1);
+  const rollDrive = THREE.MathUtils.clamp(
+    car.steerInput * speedFactor * 0.7 - vLateral * 0.05,
+    -1,
+    1
+  );
+  car.targetRoll = -rollDrive * c.bodyRollMaxRad;
+
+  const tiltBlend = 1 - Math.exp(-c.bodyTiltSmoothness * dt);
+  car.bodyPitch += (car.targetPitch - car.bodyPitch) * tiltBlend;
+  car.bodyRoll += (car.targetRoll - car.bodyRoll) * tiltBlend;
+}
+
+function animateWheelsAndSteering(car, dt, c) {
   const wheelRadius = c.wheelHeight * 0.5;
-  // Rolling forward (-Z) rotates wheels negatively around local X
-  car.wheelSpinAngle -= (car.speed * dt) / wheelRadius;
+  car.wheelSpinAngle -= (car.forwardSpeed * dt) / wheelRadius;
 
   const visualSteer = car.steerInput * c.maxFrontWheelVisualAngle;
   for (const wheel of car.wheels) {
@@ -278,8 +447,12 @@ function animateWheels(car, dt) {
   }
 
   if (car.steeringWheel) {
+    let curbJitter = 0;
+    if (car.surface === 'curb' && Math.abs(car.speed) > c.minSteerSpeedMs) {
+      curbJitter = Math.sin(car.vibrationTime * 45) * c.curbSteerVibrationAmp;
+    }
     car.steeringWheel.rotation.z =
-      car.steerInput * CONFIG.camera.steeringWheelMaxTurnRad;
+      car.steerInput * CONFIG.camera.steeringWheelMaxTurnRad + curbJitter;
   }
 }
 

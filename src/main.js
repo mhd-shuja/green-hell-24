@@ -1,7 +1,7 @@
 import './style.css';
 import * as THREE from 'three';
 import { CONFIG } from './config.js';
-import { createCar, syncCarMesh, updateCar } from './car.js';
+import { createCar, resetCarDynamics, syncCarMesh, updateCar } from './car.js';
 import { createCameraSystem, snapCamera, toggleCameraMode, updateCamera } from './cameras.js';
 import { createHud } from './hud.js';
 import { createTrack } from './track.js';
@@ -103,12 +103,16 @@ function placeCarAtDistance(car, track, distance) {
   car.prevPosition.copy(point);
   car.heading = heading;
   car.prevHeading = heading;
-  car.speed = 0;
-  car.steerInput = 0;
+  resetCarDynamics(car);
   syncCarMesh(car, 1);
 }
 
-function createInputController({ onToggleCamera, onToggleMinimap, onResetCar }) {
+function createInputController({
+  onToggleCamera,
+  onToggleMinimap,
+  onToggleDebug,
+  onResetCar,
+}) {
   const pressed = new Set();
 
   function handleKeyChange(event, isDown) {
@@ -117,7 +121,8 @@ function createInputController({ onToggleCamera, onToggleMinimap, onResetCar }) 
       event.code === 'ArrowDown' ||
       event.code === 'ArrowLeft' ||
       event.code === 'ArrowRight' ||
-      event.code === 'Space'
+      event.code === 'Space' ||
+      event.code === 'F3'
     ) {
       event.preventDefault();
     }
@@ -127,6 +132,8 @@ function createInputController({ onToggleCamera, onToggleMinimap, onResetCar }) 
         onToggleCamera();
       } else if (event.code === 'KeyM') {
         onToggleMinimap();
+      } else if (event.code === 'F3') {
+        onToggleDebug();
       } else if (event.code === 'KeyR') {
         onResetCar();
       }
@@ -186,6 +193,7 @@ function startGame() {
   const input = createInputController({
     onToggleCamera: () => toggleCameraMode(cameras, car),
     onToggleMinimap: () => hud.toggleMinimap(),
+    onToggleDebug: () => hud.toggleDebug(),
     onResetCar: resetCarToRoad,
   });
 
@@ -210,7 +218,7 @@ function startGame() {
     const inputState = input.state;
     // Step physics in fixed chunks so driving behaves identically at any FPS
     while (accumulator >= fixedStep) {
-      updateCar(car, inputState, fixedStep);
+      updateCar(car, inputState, fixedStep, track);
       latestLapState = lapTimer.update(car.position, car.speed, fixedStep);
       accumulator -= fixedStep;
     }
