@@ -9,9 +9,9 @@ const VALID_MODES = new Set(['chase', 'cockpit']);
  * Creates the camera controller managing both 3rd-person chase view
  * and 1st-person cockpit view, remembering the player's last choice.
  */
-export function createCameraSystem(aspectRatio, car = null) {
+export function createCameraSystem(aspectRatio, car = null, fallbackMode = null) {
   const camCfg = CONFIG.camera;
-  const mode = loadSavedMode(camCfg);
+  const mode = loadSavedMode(camCfg, fallbackMode);
   const initialFov =
     mode === 'cockpit' ? camCfg.cockpitFovDegrees : camCfg.fovDegrees;
 
@@ -43,12 +43,8 @@ export function createCameraSystem(aspectRatio, car = null) {
   return system;
 }
 
-/**
- * Switches between 'chase' and 'cockpit', updates car geometry visibility,
- * snaps the camera to the new viewpoint, and persists the choice.
- */
-export function toggleCameraMode(system, car) {
-  const nextMode = system.mode === 'chase' ? 'cockpit' : 'chase';
+export function setCameraMode(system, car, mode) {
+  const nextMode = VALID_MODES.has(mode) ? mode : CONFIG.camera.defaultMode;
   system.mode = nextMode;
   saveMode(CONFIG.camera, nextMode);
 
@@ -58,6 +54,15 @@ export function toggleCameraMode(system, car) {
   }
 
   return nextMode;
+}
+
+/**
+ * Switches between 'chase' and 'cockpit', updates car geometry visibility,
+ * snaps the camera to the new viewpoint, and persists the choice.
+ */
+export function toggleCameraMode(system, car) {
+  const nextMode = system.mode === 'chase' ? 'cockpit' : 'chase';
+  return setCameraMode(system, car, nextMode);
 }
 
 /**
@@ -226,7 +231,7 @@ function setCameraFov(camera, fov) {
   }
 }
 
-function loadSavedMode(camCfg) {
+function loadSavedMode(camCfg, fallbackMode = null) {
   try {
     const saved = window.localStorage.getItem(camCfg.storageKey);
     if (saved && VALID_MODES.has(saved)) {
@@ -234,6 +239,9 @@ function loadSavedMode(camCfg) {
     }
   } catch {
     // Ignore storage errors in restricted environments
+  }
+  if (fallbackMode && VALID_MODES.has(fallbackMode)) {
+    return fallbackMode;
   }
   return camCfg.defaultMode;
 }

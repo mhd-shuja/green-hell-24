@@ -47,4 +47,5 @@ For any task touching more than 2 files, show me a short plan first.
 
 ## Current phase
 (update this line as we progress)
-Phase 5: complete
+Phases 1-6: DONE (drive, track, lap timing, cockpit + chase cameras, handling, racing line, settings).
+Phase 7: not started

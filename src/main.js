@@ -2,10 +2,12 @@ import './style.css';
 import * as THREE from 'three';
 import { CONFIG } from './config.js';
 import { createCar, resetCarDynamics, syncCarMesh, updateCar } from './car.js';
-import { createCameraSystem, snapCamera, toggleCameraMode, updateCamera } from './cameras.js';
+import { createCameraSystem, setCameraMode, snapCamera, toggleCameraMode, updateCamera } from './cameras.js';
 import { createHud } from './hud.js';
 import { createTrack } from './track.js';
 import { createLapTimer } from './lapTimer.js';
+import { createRacingLine } from './racingLine.js';
+import { createSettingsMenu } from './settings.js';
 
 function createRenderer() {
   const renderer = new THREE.WebGLRenderer({ antialias: true });
@@ -111,7 +113,9 @@ function createInputController({
   onToggleCamera,
   onToggleMinimap,
   onToggleDebug,
+  onToggleSettings,
   onResetCar,
+  isPaused,
 }) {
   const pressed = new Set();
 
@@ -128,6 +132,16 @@ function createInputController({
     }
 
     if (isDown && !event.repeat) {
+      if (event.code === 'Escape') {
+        pressed.clear();
+        onToggleSettings();
+        return;
+      }
+
+      if (isPaused()) {
+        return;
+      }
+
       if (event.code === 'KeyC') {
         onToggleCamera();
       } else if (event.code === 'KeyM') {
@@ -139,9 +153,9 @@ function createInputController({
       }
     }
 
-    if (isDown) {
+    if (isDown && !isPaused()) {
       pressed.add(event.code);
-    } else {
+    } else if (!isDown) {
       pressed.delete(event.code);
     }
   }
@@ -152,6 +166,9 @@ function createInputController({
   window.addEventListener('blur', () => pressed.clear());
 
   return {
+    clear() {
+      pressed.clear();
+    },
     get state() {
       return {
         throttle: pressed.has('KeyW') || pressed.has('ArrowUp'),
@@ -173,11 +190,27 @@ function startGame() {
   const track = createTrack();
   scene.add(track.mesh);
 
+  const racingLine = createRacingLine(track);
+  scene.add(racingLine.mesh);
+
   const car = createCar();
   placeCarAtDistance(car, track, 0);
   scene.add(car.mesh);
 
-  const cameras = createCameraSystem(window.innerWidth / window.innerHeight, car);
+  let cameras = null;
+  const settings = createSettingsMenu({
+    onDefaultCameraChange: (mode) => {
+      if (cameras) {
+        setCameraMode(cameras, car, mode);
+      }
+    },
+  });
+
+  cameras = createCameraSystem(
+    window.innerWidth / window.innerHeight,
+    car,
+    settings.get().defaultCamera
+  );
   const lapTimer = createLapTimer(track, car.position);
   const hud = createHud(track);
 
@@ -194,7 +227,9 @@ function startGame() {
     onToggleCamera: () => toggleCameraMode(cameras, car),
     onToggleMinimap: () => hud.toggleMinimap(),
     onToggleDebug: () => hud.toggleDebug(),
+    onToggleSettings: () => settings.toggle(),
     onResetCar: resetCarToRoad,
+    isPaused: () => settings.isOpen(),
   });
 
   window.addEventListener('resize', () => {
@@ -213,19 +248,30 @@ function startGame() {
       CONFIG.simulation.maxFrameDeltaSeconds
     );
     lastTime = now;
-    accumulator += frameDelta;
 
-    const inputState = input.state;
-    // Step physics in fixed chunks so driving behaves identically at any FPS
-    while (accumulator >= fixedStep) {
-      updateCar(car, inputState, fixedStep, track);
-      latestLapState = lapTimer.update(car.position, car.speed, fixedStep);
-      accumulator -= fixedStep;
+    if (!settings.isOpen()) {
+      accumulator += frameDelta;
+
+      const inputState = input.state;
+      // Step physics in fixed chunks so driving behaves identically at any FPS
+      while (accumulator >= fixedStep) {
+        updateCar(car, inputState, fixedStep, track);
+        latestLapState = lapTimer.update(car.position, car.speed, fixedStep);
+        accumulator -= fixedStep;
+      }
+
+      const alpha = accumulator / fixedStep;
+      syncCarMesh(car, alpha);
+      updateCamera(cameras, car, frameDelta);
+    } else {
+      accumulator = 0;
     }
 
-    const alpha = accumulator / fixedStep;
-    syncCarMesh(car, alpha);
-    updateCamera(cameras, car, frameDelta);
+    const currentSettings = settings.get();
+    racingLine.update(car, {
+      enabled: currentSettings.racingLineEnabled,
+      lengthMeters: currentSettings.racingLineLength,
+    });
     hud.update(car.speed, car, latestLapState);
 
     // Keep the sun shadow box centered on the car as it drives across the world

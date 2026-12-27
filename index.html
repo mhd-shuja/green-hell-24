@@ -62,7 +62,47 @@
 
       <div id="minimap-panel">
         <canvas id="minimap-canvas"></canvas>
-        <div class="minimap-hint">C: Cam &middot; M: Map &middot; R: Reset &middot; F3: Debug</div>
+        <div class="minimap-hint">C: Cam &middot; M: Map &middot; R: Reset &middot; F3: Debug &middot; Esc: Settings</div>
+      </div>
+    </div>
+
+    <div id="settings-overlay" role="dialog" aria-modal="true" aria-labelledby="settings-title" hidden>
+      <div class="settings-card">
+        <div class="settings-header">
+          <h2 id="settings-title">Paused &amp; Settings</h2>
+          <span class="settings-subtitle">Press Esc to resume</span>
+        </div>
+
+        <label class="setting-row" for="setting-racing-line">
+          <span>Racing Line</span>
+          <input id="setting-racing-line" type="checkbox" checked />
+        </label>
+
+        <label class="setting-row setting-stack" for="setting-line-length">
+          <div class="setting-row-top">
+            <span>Racing Line Length</span>
+            <span id="setting-line-length-value" class="setting-value">250 m</span>
+          </div>
+          <input id="setting-line-length" type="range" min="100" max="400" step="25" value="250" />
+        </label>
+
+        <label class="setting-row" for="setting-camera-default">
+          <span>Camera Default</span>
+          <select id="setting-camera-default">
+            <option value="chase">Chase</option>
+            <option value="cockpit">Cockpit</option>
+          </select>
+        </label>
+
+        <label class="setting-row setting-stack" for="setting-master-volume">
+          <div class="setting-row-top">
+            <span>Master Volume</span>
+            <span id="setting-master-volume-value" class="setting-value">80%</span>
+          </div>
+          <input id="setting-master-volume" type="range" min="0" max="100" step="5" value="80" />
+        </label>
+
+        <button id="setting-resume" type="button" class="settings-resume-btn">Resume Race</button>
       </div>
     </div>
     <script type="module" src="/src/main.js"></script>

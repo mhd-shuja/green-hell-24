@@ -205,4 +205,34 @@ export const CONFIG = {
     maxForwardStepFraction: 0.25, // ignores impossible jumps/reverse wraps across start
     startSpeedThresholdMs: 0.2, // begins Lap 1 clock once the car starts rolling
   },
+
+  racingLine: {
+    sampleStepMeters: 2.0, // ideal speed profile sampled every ~2 meters
+    maxLateralAccel: 22.0, // m/s^2 target cornering speed budget (comfortable inside max grip)
+    brakingDecel: 24.0, // m/s^2 braking deceleration used for backward pass
+    acceleration: 16.0, // m/s^2 acceleration used for forward pass
+    minCurvature: 0.0001, // avoids divide-by-zero on dead-straight sections
+    lookAheadMeters: 250, // default visible distance ahead of the car
+    minLengthMeters: 100,
+    maxLengthMeters: 400,
+    lengthStepMeters: 25,
+    ribbonWidth: 3.0, // narrower than 14 m road
+    elevation: 0.05, // slightly above road & lane lines to avoid flickering
+    maxOpacity: 0.85,
+    fadeExponent: 1.35, // controls how quickly ribbon fades near the far end
+    greenOverspeedMs: -1.5, // <= this below ideal speed is pure green
+    yellowOverspeedMs: 2.5, // slightly fast -> yellow
+    orangeOverspeedMs: 6.0, // faster -> orange
+    redOverspeedMs: 10.5, // >= this above ideal speed is pure red (brake!)
+  },
+
+  settings: {
+    storageKey: 'greenHell24.settings',
+    defaults: {
+      racingLineEnabled: true,
+      racingLineLength: 250,
+      defaultCamera: 'chase',
+      masterVolume: 80,
+    },
+  },
 };
