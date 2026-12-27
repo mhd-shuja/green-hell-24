@@ -113,6 +113,7 @@ function createInputController({
   onToggleCamera,
   onToggleMinimap,
   onToggleDebug,
+  onToggleRacingLineMode,
   onToggleSettings,
   onResetCar,
   isPaused,
@@ -146,6 +147,8 @@ function createInputController({
         onToggleCamera();
       } else if (event.code === 'KeyM') {
         onToggleMinimap();
+      } else if (event.code === 'KeyL') {
+        onToggleRacingLineMode();
       } else if (event.code === 'F3') {
         onToggleDebug();
       } else if (event.code === 'KeyR') {
@@ -227,6 +230,7 @@ function startGame() {
     onToggleCamera: () => toggleCameraMode(cameras, car),
     onToggleMinimap: () => hud.toggleMinimap(),
     onToggleDebug: () => hud.toggleDebug(),
+    onToggleRacingLineMode: () => racingLine.toggleMode(),
     onToggleSettings: () => settings.toggle(),
     onResetCar: resetCarToRoad,
     isPaused: () => settings.isOpen(),
@@ -272,7 +276,13 @@ function startGame() {
       enabled: currentSettings.racingLineEnabled,
       lengthMeters: currentSettings.racingLineLength,
     });
-    hud.update(car.speed, car, latestLapState);
+    const lineDebug = hud.isDebugVisible()
+      ? {
+          offsetMeters: racingLine.getOffsetAt(track.getNearestDistance(car.position)),
+          mode: racingLine.getMode(),
+        }
+      : null;
+    hud.update(car.speed, car, latestLapState, lineDebug);
 
     // Keep the sun shadow box centered on the car as it drives across the world
     sunLight.position.set(

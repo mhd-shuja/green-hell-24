@@ -208,6 +208,11 @@ export const CONFIG = {
 
   racingLine: {
     sampleStepMeters: 2.0, // ideal speed profile sampled every ~2 meters
+    marginMeters: 1.2, // safety buffer from road edge in addition to half car width
+    racingLineAggression: 0.8, // 0 = centerline, 1 = full road width corner cutting
+    shortestPathBlend: 0.005, // small shortest-path pull blended with minimum-curvature smoothing
+    relaxationWeight: 0.3, // per-pass relaxation step
+    curvatureSmoothWindow: 3, // sample span for smooth 3-point Menger curvature
     maxLateralAccel: 22.0, // m/s^2 target cornering speed budget (comfortable inside max grip)
     brakingDecel: 24.0, // m/s^2 braking deceleration used for backward pass
     acceleration: 16.0, // m/s^2 acceleration used for forward pass

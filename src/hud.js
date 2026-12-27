@@ -46,6 +46,7 @@ export function createHud(track) {
   const debugSlipElement = document.getElementById('debug-slip');
   const debugSurfaceElement = document.getElementById('debug-surface');
   const debugGripElement = document.getElementById('debug-grip');
+  const debugLineOffsetElement = document.getElementById('debug-line-offset');
 
   let lastDisplayedSpeed = -1;
   let lastLapNumber = -1;
@@ -69,7 +70,11 @@ export function createHud(track) {
       debugPanel.hidden = !debugVisible;
     },
 
-    update(speedMs, car, lapState) {
+    isDebugVisible() {
+      return debugVisible;
+    },
+
+    update(speedMs, car, lapState, lineDebug = null) {
       const speedKmh = Math.round(Math.abs(speedMs) * 3.6);
       // Skip DOM updates when the integer readout hasn't changed
       if (speedKmh !== lastDisplayedSpeed) {
@@ -82,7 +87,7 @@ export function createHud(track) {
       }
 
       if (debugVisible && car) {
-        updateDebugElements(car);
+        updateDebugElements(car, lineDebug);
       }
 
       if (minimapVisible && minimapState && car) {
@@ -91,13 +96,17 @@ export function createHud(track) {
     },
   };
 
-  function updateDebugElements(car) {
+  function updateDebugElements(car, lineDebug) {
     const exactKmh = (Math.abs(car.speed) * 3.6).toFixed(1);
     debugSpeedElement.textContent = `${exactKmh} km/h`;
     debugSlipElement.textContent = `${car.slipAngleDeg.toFixed(1)}°`;
     debugSurfaceElement.textContent = car.surface;
     debugSurfaceElement.className = `timing-value surface-${car.surface}`;
     debugGripElement.textContent = car.gripMultiplier.toFixed(2);
+    if (lineDebug && debugLineOffsetElement) {
+      const sign = lineDebug.offsetMeters > 0.005 ? '+' : '';
+      debugLineOffsetElement.textContent = `${sign}${lineDebug.offsetMeters.toFixed(2)} m (${lineDebug.mode})`;
+    }
   }
 
   function updateTimingElements(lapState) {
