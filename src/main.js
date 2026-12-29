@@ -274,7 +274,10 @@ function startGame() {
     const currentSettings = settings.get();
     racingLine.update(car, {
       enabled: currentSettings.racingLineEnabled,
+      style: currentSettings.racingLineStyle,
+      opacity: currentSettings.racingLineOpacity,
       lengthMeters: currentSettings.racingLineLength,
+      arrowSpacing: currentSettings.arrowSpacing,
     });
     const lineDebug = hud.isDebugVisible()
       ? {

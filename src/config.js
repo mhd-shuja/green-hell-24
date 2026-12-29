@@ -224,7 +224,23 @@ export const CONFIG = {
     ribbonWidth: 3.0, // narrower than 14 m road
     elevation: 0.05, // slightly above road & lane lines to avoid flickering
     maxOpacity: 0.85,
-    fadeExponent: 1.35, // controls how quickly ribbon fades near the far end
+    fadeExponent: 1.35, // controls how quickly ribbon/arrows fade near the far end
+
+    // F1-style chevron arrows
+    defaultStyle: 'arrows', // 'arrows' or 'ribbon'
+    arrowWidth: 2.5,
+    arrowLength: 2.0,
+    arrowSpacing: 6.0, // fixed spacing along track in meters
+    minArrowSpacing: 4.0,
+    maxArrowSpacing: 12.0,
+    arrowSpacingStep: 1.0,
+    arrowMaxInstances: 120,
+    arrowDefaultOpacity: 0.55,
+    arrowMinOpacity: 0.2,
+    arrowMaxOpacity: 1.0,
+    arrowBehindFadeMeters: 6.0, // fades out just behind the car so arrows don't pop
+    arrowNearFadeEndMeters: 4.0, // reaches full opacity shortly ahead of car
+
     greenOverspeedMs: -1.5, // <= this below ideal speed is pure green
     yellowOverspeedMs: 2.5, // slightly fast -> yellow
     orangeOverspeedMs: 6.0, // faster -> orange
@@ -235,7 +251,10 @@ export const CONFIG = {
     storageKey: 'greenHell24.settings',
     defaults: {
       racingLineEnabled: true,
+      racingLineStyle: 'arrows',
+      racingLineOpacity: 0.55,
       racingLineLength: 250,
+      arrowSpacing: 6,
       defaultCamera: 'chase',
       masterVolume: 80,
     },

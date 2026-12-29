@@ -82,12 +82,36 @@
           <input id="setting-racing-line" type="checkbox" checked />
         </label>
 
+        <label class="setting-row" for="setting-line-style">
+          <span>Racing Line Style</span>
+          <select id="setting-line-style">
+            <option value="arrows">Arrows</option>
+            <option value="ribbon">Solid ribbon</option>
+          </select>
+        </label>
+
+        <label class="setting-row setting-stack" for="setting-line-opacity">
+          <div class="setting-row-top">
+            <span>Racing Line Opacity</span>
+            <span id="setting-line-opacity-value" class="setting-value">55%</span>
+          </div>
+          <input id="setting-line-opacity" type="range" min="20" max="100" step="5" value="55" />
+        </label>
+
         <label class="setting-row setting-stack" for="setting-line-length">
           <div class="setting-row-top">
             <span>Racing Line Length</span>
             <span id="setting-line-length-value" class="setting-value">250 m</span>
           </div>
           <input id="setting-line-length" type="range" min="100" max="400" step="25" value="250" />
+        </label>
+
+        <label class="setting-row setting-stack" for="setting-arrow-spacing">
+          <div class="setting-row-top">
+            <span>Arrow Spacing</span>
+            <span id="setting-arrow-spacing-value" class="setting-value">6 m</span>
+          </div>
+          <input id="setting-arrow-spacing" type="range" min="4" max="12" step="1" value="6" />
         </label>
 
         <label class="setting-row" for="setting-camera-default">

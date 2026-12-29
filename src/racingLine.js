@@ -11,8 +11,8 @@ const COLOR_RED = new THREE.Color(0xef4444);
 
 /**
  * Computes an optimal racing line around the closed circuit using iterative
- * shortest-path relaxation, builds its ideal speed profile, and renders a
- * dynamic colored ribbon ahead of the car.
+ * relaxation, builds its ideal speed profile, and renders either F1-style
+ * chevron arrows (InstancedMesh) or a continuous solid ribbon ahead of the car.
  */
 export function createRacingLine(track) {
   const cfg = CONFIG.racingLine;
@@ -25,6 +25,310 @@ export function createRacingLine(track) {
     centerSpeeds,
   } = buildRacingLineData(track, cfg);
 
+  const group = new THREE.Group();
+  const ribbon = createRibbonMesh(cfg);
+  const arrows = createChevronInstancedMesh(cfg);
+  group.add(ribbon.mesh, arrows.mesh);
+
+  let lineMode = 'racing'; // 'racing' or 'center' (toggled with L for comparison)
+
+  const tempCenter = new THREE.Vector3();
+  const tempPrev = new THREE.Vector3();
+  const tempNext = new THREE.Vector3();
+  const tempTangent = new THREE.Vector3();
+  const tempColor = new THREE.Color();
+  const dummy = new THREE.Object3D();
+  const totalLength = track.totalLength;
+  const halfWidth = cfg.ribbonWidth * 0.5;
+
+  function sampleArrayAt(arr, distance) {
+    const wrapped = ((distance % totalLength) + totalLength) % totalLength;
+    const exactIndex = wrapped / stepMeters;
+    const i0 = Math.floor(exactIndex) % count;
+    const i1 = (i0 + 1) % count;
+    const t = exactIndex - Math.floor(exactIndex);
+    return arr[i0] + (arr[i1] - arr[i0]) * t;
+  }
+
+  function samplePointAt(points, distance, target) {
+    const wrapped = ((distance % totalLength) + totalLength) % totalLength;
+    const exactIndex = wrapped / stepMeters;
+    const i0 = Math.floor(exactIndex) % count;
+    const i1 = (i0 + 1) % count;
+    const t = exactIndex - Math.floor(exactIndex);
+    return target.lerpVectors(points[i0], points[i1], t);
+  }
+
+  function sampleLinePose(distance, useRacing, outPos, outTangent) {
+    if (useRacing) {
+      samplePointAt(racingPoints, distance, outPos);
+      samplePointAt(racingPoints, distance - stepMeters, tempPrev);
+      samplePointAt(racingPoints, distance + stepMeters, tempNext);
+      outTangent.subVectors(tempNext, tempPrev).normalize();
+    } else {
+      track.getPointAt(distance, outPos);
+      track.getTangentAt(distance, outTangent);
+    }
+  }
+
+  function getOffsetAt(distance) {
+    if (lineMode === 'center') {
+      return 0;
+    }
+    return sampleArrayAt(offsets, distance);
+  }
+
+  function getIdealSpeedAt(distance) {
+    const arr = lineMode === 'center' ? centerSpeeds : racingSpeeds;
+    return sampleArrayAt(arr, distance);
+  }
+
+  function toggleMode() {
+    lineMode = lineMode === 'racing' ? 'center' : 'racing';
+    return lineMode;
+  }
+
+  function update(car, options = {}) {
+    const {
+      enabled = true,
+      style = cfg.defaultStyle,
+      opacity = cfg.arrowDefaultOpacity,
+      lengthMeters = cfg.lookAheadMeters,
+      arrowSpacing = cfg.arrowSpacing,
+    } = options;
+
+    if (!enabled) {
+      group.visible = false;
+      return;
+    }
+    group.visible = true;
+
+    const clampedLength = THREE.MathUtils.clamp(
+      lengthMeters,
+      cfg.minLengthMeters,
+      cfg.maxLengthMeters
+    );
+    const clampedOpacity = THREE.MathUtils.clamp(
+      opacity,
+      cfg.arrowMinOpacity,
+      cfg.arrowMaxOpacity
+    );
+    const startDist = track.getNearestDistance(car.position);
+    const carSpeedMs = Math.abs(car.speed);
+    const useRacing = lineMode === 'racing';
+
+    if (style === 'ribbon') {
+      arrows.mesh.visible = false;
+      ribbon.mesh.visible = true;
+      updateRibbon(startDist, carSpeedMs, clampedLength, clampedOpacity, useRacing);
+    } else {
+      ribbon.mesh.visible = false;
+      arrows.mesh.visible = true;
+      updateArrows(
+        startDist,
+        carSpeedMs,
+        clampedLength,
+        clampedOpacity,
+        arrowSpacing,
+        useRacing
+      );
+    }
+  }
+
+  function updateArrows(
+    startDist,
+    carSpeedMs,
+    clampedLength,
+    baseOpacity,
+    requestedSpacing,
+    useRacing
+  ) {
+    const spacingInput = THREE.MathUtils.clamp(
+      requestedSpacing,
+      cfg.minArrowSpacing,
+      cfg.maxArrowSpacing
+    );
+    // Divide the closed loop evenly so fixed arrows never jump at the start/finish seam
+    const totalSlots = Math.max(1, Math.round(totalLength / spacingInput));
+    const fixedSpacing = totalLength / totalSlots;
+
+    const firstSlot = Math.floor(
+      (startDist - cfg.arrowBehindFadeMeters) / fixedSpacing
+    );
+    let activeCount = 0;
+
+    for (let k = 0; k < cfg.arrowMaxInstances; k++) {
+      const slot = firstSlot + k;
+      const arrowDist = slot * fixedSpacing;
+      const relDist = arrowDist - startDist;
+      if (relDist > clampedLength) {
+        break;
+      }
+
+      const wrappedDist = ((arrowDist % totalLength) + totalLength) % totalLength;
+      sampleLinePose(wrappedDist, useRacing, tempCenter, tempTangent);
+
+      dummy.position.set(tempCenter.x, cfg.elevation, tempCenter.z);
+      dummy.rotation.set(0, Math.atan2(-tempTangent.x, -tempTangent.z), 0);
+      dummy.updateMatrix();
+      arrows.mesh.setMatrixAt(activeCount, dummy.matrix);
+
+      const idealSpeed = getIdealSpeedAt(wrappedDist);
+      computeSpeedColor(carSpeedMs - idealSpeed, cfg, tempColor);
+      arrows.mesh.setColorAt(activeCount, tempColor);
+
+      const farFade =
+        relDist <= 0
+          ? 1
+          : Math.pow(Math.max(0, 1 - relDist / clampedLength), cfg.fadeExponent);
+      const nearFade = smoothstep(
+        -cfg.arrowBehindFadeMeters,
+        cfg.arrowNearFadeEndMeters,
+        relDist
+      );
+      arrows.alphas[activeCount] = baseOpacity * farFade * nearFade;
+
+      activeCount++;
+    }
+
+    arrows.mesh.count = activeCount;
+    arrows.mesh.instanceMatrix.needsUpdate = true;
+    if (arrows.mesh.instanceColor) {
+      arrows.mesh.instanceColor.needsUpdate = true;
+    }
+    arrows.alphaAttr.needsUpdate = true;
+  }
+
+  function updateRibbon(startDist, carSpeedMs, clampedLength, baseOpacity, useRacing) {
+    const activeSegments = Math.min(
+      Math.max(1, Math.round(clampedLength / cfg.sampleStepMeters)),
+      ribbon.maxSegments
+    );
+    const activeStep = clampedLength / activeSegments;
+
+    for (let i = 0; i <= activeSegments; i++) {
+      const distAhead = i * activeStep;
+      const sampleDist = startDist + distAhead;
+      sampleLinePose(sampleDist, useRacing, tempCenter, tempTangent);
+
+      const rightX = -tempTangent.z;
+      const rightZ = tempTangent.x;
+
+      const leftVert = i * 2;
+      const rightVert = leftVert + 1;
+
+      ribbon.positions[leftVert * 3] = tempCenter.x - rightX * halfWidth;
+      ribbon.positions[leftVert * 3 + 1] = cfg.elevation;
+      ribbon.positions[leftVert * 3 + 2] = tempCenter.z - rightZ * halfWidth;
+
+      ribbon.positions[rightVert * 3] = tempCenter.x + rightX * halfWidth;
+      ribbon.positions[rightVert * 3 + 1] = cfg.elevation;
+      ribbon.positions[rightVert * 3 + 2] = tempCenter.z + rightZ * halfWidth;
+
+      const idealSpeed = getIdealSpeedAt(sampleDist);
+      computeSpeedColor(carSpeedMs - idealSpeed, cfg, tempColor);
+
+      const distFraction = distAhead / clampedLength;
+      const alpha =
+        Math.pow(Math.max(0, 1 - distFraction), cfg.fadeExponent) * baseOpacity;
+
+      for (const vert of [leftVert, rightVert]) {
+        ribbon.colors[vert * 4] = tempColor.r;
+        ribbon.colors[vert * 4 + 1] = tempColor.g;
+        ribbon.colors[vert * 4 + 2] = tempColor.b;
+        ribbon.colors[vert * 4 + 3] = alpha;
+      }
+    }
+
+    ribbon.posAttr.needsUpdate = true;
+    ribbon.colorAttr.needsUpdate = true;
+    ribbon.geometry.setDrawRange(0, activeSegments * 6);
+  }
+
+  return {
+    mesh: group,
+    arrowMesh: arrows.mesh,
+    ribbonMesh: ribbon.mesh,
+    idealSpeeds: racingSpeeds,
+    centerSpeeds,
+    offsets,
+    getIdealSpeedAt,
+    getOffsetAt,
+    toggleMode,
+    getMode: () => lineMode,
+    update,
+  };
+}
+
+function createChevronInstancedMesh(cfg) {
+  const halfW = cfg.arrowWidth * 0.5;
+  const halfL = cfg.arrowLength * 0.5;
+
+  // Build a ">" chevron pointing toward +Y in 2D shape space (which rotates to -Z forward)
+  const shape = new THREE.Shape();
+  shape.moveTo(0, halfL);
+  shape.lineTo(halfW, -halfL * 0.45);
+  shape.lineTo(halfW, -halfL);
+  shape.lineTo(0, halfL * 0.15);
+  shape.lineTo(-halfW, -halfL);
+  shape.lineTo(-halfW, -halfL * 0.45);
+  shape.closePath();
+
+  const geometry = new THREE.ShapeGeometry(shape);
+  geometry.rotateX(-Math.PI / 2);
+
+  const alphas = new Float32Array(cfg.arrowMaxInstances);
+  const alphaAttr = new THREE.InstancedBufferAttribute(alphas, 1);
+  alphaAttr.setUsage(THREE.DynamicDrawUsage);
+  geometry.setAttribute('instanceAlpha', alphaAttr);
+
+  const material = new THREE.MeshBasicMaterial({
+    color: 0xffffff,
+    transparent: true,
+    depthWrite: false,
+    toneMapped: false,
+    polygonOffset: true,
+    polygonOffsetFactor: -1,
+    polygonOffsetUnits: -1,
+  });
+
+  // Inject per-instance alpha + subtle soft wingtip edge feathering
+  material.onBeforeCompile = (shader) => {
+    shader.vertexShader = shader.vertexShader
+      .replace(
+        '#include <common>',
+        '#include <common>\nattribute float instanceAlpha;\nvarying float vInstanceAlpha;\nvarying vec2 vChevronLocal;'
+      )
+      .replace(
+        '#include <begin_vertex>',
+        '#include <begin_vertex>\nvInstanceAlpha = instanceAlpha;\nvChevronLocal = position.xz;'
+      );
+
+    shader.fragmentShader = shader.fragmentShader
+      .replace(
+        '#include <common>',
+        '#include <common>\nvarying float vInstanceAlpha;\nvarying vec2 vChevronLocal;'
+      )
+      .replace(
+        '#include <color_fragment>',
+        `#include <color_fragment>
+        float edgeFade = 1.0 - smoothstep(${(halfW * 0.72).toFixed(3)}, ${halfW.toFixed(3)}, abs(vChevronLocal.x));
+        diffuseColor.a *= vInstanceAlpha * mix(0.35, 1.0, edgeFade);`
+      );
+  };
+
+  const mesh = new THREE.InstancedMesh(geometry, material, cfg.arrowMaxInstances);
+  mesh.frustumCulled = false;
+  mesh.renderOrder = 2;
+  mesh.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
+  // Ensure instanceColor buffer is allocated immediately on init
+  mesh.setColorAt(0, COLOR_GREEN);
+  mesh.count = 0;
+
+  return { mesh, alphas, alphaAttr };
+}
+
+function createRibbonMesh(cfg) {
   const maxSegments = Math.ceil(cfg.maxLengthMeters / cfg.sampleStepMeters);
   const maxVertices = (maxSegments + 1) * 2;
   const positions = new Float32Array(maxVertices * 3);
@@ -64,132 +368,9 @@ export function createRacingLine(track) {
   const mesh = new THREE.Mesh(geometry, material);
   mesh.frustumCulled = false; // dynamic vertex bounds move with the car
   mesh.renderOrder = 2;
+  mesh.visible = false;
 
-  let lineMode = 'racing'; // 'racing' or 'center' (toggled with L for comparison)
-
-  const tempCenter = new THREE.Vector3();
-  const tempPrev = new THREE.Vector3();
-  const tempNext = new THREE.Vector3();
-  const tempTangent = new THREE.Vector3();
-  const tempColor = new THREE.Color();
-  const totalLength = track.totalLength;
-  const halfWidth = cfg.ribbonWidth * 0.5;
-
-  function sampleArrayAt(arr, distance) {
-    const wrapped = ((distance % totalLength) + totalLength) % totalLength;
-    const exactIndex = wrapped / stepMeters;
-    const i0 = Math.floor(exactIndex) % count;
-    const i1 = (i0 + 1) % count;
-    const t = exactIndex - Math.floor(exactIndex);
-    return arr[i0] + (arr[i1] - arr[i0]) * t;
-  }
-
-  function samplePointAt(points, distance, target) {
-    const wrapped = ((distance % totalLength) + totalLength) % totalLength;
-    const exactIndex = wrapped / stepMeters;
-    const i0 = Math.floor(exactIndex) % count;
-    const i1 = (i0 + 1) % count;
-    const t = exactIndex - Math.floor(exactIndex);
-    return target.lerpVectors(points[i0], points[i1], t);
-  }
-
-  function getOffsetAt(distance) {
-    if (lineMode === 'center') {
-      return 0;
-    }
-    return sampleArrayAt(offsets, distance);
-  }
-
-  function getIdealSpeedAt(distance) {
-    const arr = lineMode === 'center' ? centerSpeeds : racingSpeeds;
-    return sampleArrayAt(arr, distance);
-  }
-
-  function toggleMode() {
-    lineMode = lineMode === 'racing' ? 'center' : 'racing';
-    return lineMode;
-  }
-
-  function update(car, { enabled, lengthMeters }) {
-    if (!enabled) {
-      mesh.visible = false;
-      return;
-    }
-    mesh.visible = true;
-
-    const clampedLength = THREE.MathUtils.clamp(
-      lengthMeters,
-      cfg.minLengthMeters,
-      cfg.maxLengthMeters
-    );
-    const activeSegments = Math.min(
-      Math.max(1, Math.round(clampedLength / cfg.sampleStepMeters)),
-      maxSegments
-    );
-    const activeStep = clampedLength / activeSegments;
-    const startDist = track.getNearestDistance(car.position);
-    const carSpeedMs = Math.abs(car.speed);
-    const useRacing = lineMode === 'racing';
-
-    for (let i = 0; i <= activeSegments; i++) {
-      const distAhead = i * activeStep;
-      const sampleDist = startDist + distAhead;
-
-      if (useRacing) {
-        samplePointAt(racingPoints, sampleDist, tempCenter);
-        samplePointAt(racingPoints, sampleDist - stepMeters, tempPrev);
-        samplePointAt(racingPoints, sampleDist + stepMeters, tempNext);
-        tempTangent.subVectors(tempNext, tempPrev).normalize();
-      } else {
-        track.getPointAt(sampleDist, tempCenter);
-        track.getTangentAt(sampleDist, tempTangent);
-      }
-
-      const rightX = -tempTangent.z;
-      const rightZ = tempTangent.x;
-
-      const leftVert = i * 2;
-      const rightVert = leftVert + 1;
-
-      positions[leftVert * 3] = tempCenter.x - rightX * halfWidth;
-      positions[leftVert * 3 + 1] = cfg.elevation;
-      positions[leftVert * 3 + 2] = tempCenter.z - rightZ * halfWidth;
-
-      positions[rightVert * 3] = tempCenter.x + rightX * halfWidth;
-      positions[rightVert * 3 + 1] = cfg.elevation;
-      positions[rightVert * 3 + 2] = tempCenter.z + rightZ * halfWidth;
-
-      const idealSpeed = getIdealSpeedAt(sampleDist);
-      computeSpeedColor(carSpeedMs - idealSpeed, cfg, tempColor);
-
-      const distFraction = distAhead / clampedLength;
-      const alpha =
-        Math.pow(Math.max(0, 1 - distFraction), cfg.fadeExponent) * cfg.maxOpacity;
-
-      for (const vert of [leftVert, rightVert]) {
-        colors[vert * 4] = tempColor.r;
-        colors[vert * 4 + 1] = tempColor.g;
-        colors[vert * 4 + 2] = tempColor.b;
-        colors[vert * 4 + 3] = alpha;
-      }
-    }
-
-    posAttr.needsUpdate = true;
-    colorAttr.needsUpdate = true;
-    geometry.setDrawRange(0, activeSegments * 6);
-  }
-
-  return {
-    mesh,
-    idealSpeeds: racingSpeeds,
-    centerSpeeds,
-    offsets,
-    getIdealSpeedAt,
-    getOffsetAt,
-    toggleMode,
-    getMode: () => lineMode,
-    update,
-  };
+  return { mesh, geometry, positions, colors, posAttr, colorAttr, maxSegments };
 }
 
 function buildRacingLineData(track, cfg) {
@@ -372,4 +553,9 @@ function computeSpeedColor(overspeedMs, cfg, targetColor) {
     return targetColor.copy(COLOR_ORANGE).lerp(COLOR_RED, t);
   }
   return targetColor.copy(COLOR_RED);
+}
+
+function smoothstep(edge0, edge1, x) {
+  const t = THREE.MathUtils.clamp((x - edge0) / (edge1 - edge0), 0, 1);
+  return t * t * (3 - 2 * t);
 }
